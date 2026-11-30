@@ -2,7 +2,7 @@
 
 **See what your own half-hourly electricity use would have cost on ten UK tariffs, from inside Indigo.**
 
-**Version:** 1.13 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
+**Version:** 1.13.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
 
 **[Read the full guide](https://highsteads.github.io/TariffAnalyser/)** — setting up, what the reports show, and what to do when something goes wrong.
 
@@ -39,6 +39,8 @@ It needs [SigenEnergyManager](https://github.com/Highsteads/SigenEnergyManager) 
 The [full guide](https://highsteads.github.io/TariffAnalyser/) goes through each step, explains every setting and every figure in the reports, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.13.1** — Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
 
 **v1.13** — Standing charges follow the covered time in each UK calendar day, including clock changes and irregular intervals. Illustrative prices are shown without a rank. Reports distinguish missing readings from missing prices and warn about ambiguous timestamps and unchanged battery operation. Existing actions, settings and shared daily summaries stay compatible.
 

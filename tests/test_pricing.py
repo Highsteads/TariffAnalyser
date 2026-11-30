@@ -24,7 +24,7 @@ import unittest
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+_HERE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TariffAnalyser.indigoPlugin", "Contents", "Server Plugin"))
 sys.path.insert(0, _HERE)
 
 os.environ["TZ"] = "Europe/London"

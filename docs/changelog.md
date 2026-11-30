@@ -7,6 +7,10 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.13.1 - 30 November 2026
+
+Housekeeping only: nothing changes in how the plugin works. The test files moved out of the plugin bundle into the repository's tests folder, so the bundle holds only what Indigo runs.
+
 ## 1.13 - 26 October 2026
 
 - Standing charges use the covered elapsed time within each UK calendar day. A complete 23-hour or 25-hour day costs one daily charge; gaps and overlaps no longer become whole extra half-hours.

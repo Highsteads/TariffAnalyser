@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from datetime import date
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+_HERE = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "TariffAnalyser.indigoPlugin", "Contents", "Server Plugin"))
 sys.path.insert(0, _HERE)
 
 import report_generator as rg    # noqa: E402

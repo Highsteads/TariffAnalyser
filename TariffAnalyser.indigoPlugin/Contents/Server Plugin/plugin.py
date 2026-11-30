@@ -5,8 +5,8 @@
 #              half-hourly energy data from SigenEnergyManager.
 #              Outputs HTML reports that open in the default browser.
 # Author:      CliveS & Codex
-# Date:        26-10-2026 15:40 UK
-# Version:     1.13
+# Date:        30-11-2026 15:40 UK
+# Version:     1.13.1
 #
 # v1.13 (26-10-2026): Calendar-day standing and clearer comparison limits.
 # * Standing uses covered elapsed time within each 23/24/25-hour UK day.
