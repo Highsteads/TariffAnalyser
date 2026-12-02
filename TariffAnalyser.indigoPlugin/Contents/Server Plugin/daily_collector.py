@@ -25,7 +25,8 @@ import tariff_engine
 # Constants
 # ---------------------------------------------------------------------------
 
-_API_BASE             = "https://api.octopus.energy/v1"
+# Octopus moved its API to api.oegb-kraken.energy; the old api.octopus.energy host answers HTTP 410 "This API address has changed" (first seen 02-Dec-2026).
+_API_BASE             = "https://api.oegb-kraken.energy/v1"
 _PAGE_SIZE            = 25000
 _REQUEST_TIMEOUT      = 30
 

@@ -17,7 +17,8 @@ import urllib.error
 from datetime import datetime, timedelta
 
 # Octopus public API base
-_API_BASE = "https://api.octopus.energy/v1"
+# Octopus moved its API to api.oegb-kraken.energy; the old api.octopus.energy host answers HTTP 410 "This API address has changed" (first seen 02-Dec-2026).
+_API_BASE = "https://api.oegb-kraken.energy/v1"
 
 # Page size — Octopus returns max 1500 results per page
 _PAGE_SIZE = 1500
