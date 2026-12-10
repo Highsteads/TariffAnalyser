@@ -212,6 +212,20 @@ def _gbp_signed(pence):
     return f"£{pence / 100.0:.2f}" if pence >= 0 else f"-£{-pence / 100.0:.2f}"
 
 
+def started_as(replan):
+    """", as yours did" when the plan starts where the records say the
+    battery started, else a short reason it does not."""
+    est = (replan.get("estimate") or {}).get("start_soc_pct")
+    start = (replan.get("params") or {}).get("start_soc_pct")
+    if est is None:
+        return " (your records do not say where the battery started, so at its lowest)"
+    if start is not None and abs(start - est) <= 1.0:
+        return ", as yours did"
+    if start is not None and start > est:
+        return f" (yours started at {_num(est)}%, below the lowest it is allowed)"
+    return ""
+
+
 def replan_assumptions(replan):
     """The battery the re-plan used, as plain sentences."""
     p   = replan.get("params") or {}
@@ -226,8 +240,8 @@ def replan_assumptions(replan):
         f"{_num(p['round_trip_pct'])}% of the energy that goes in comes back out "
         f"({said('round_trip_pct')}).",
         f"It never goes below {_num(p['reserve_pct'])}% ({said('reserve_pct')}), starts at "
-        f"{_num(p['start_soc_pct'])}% as yours did, and must end the period with at least "
-        f"as much stored, so no tariff gains from emptying it.",
+        f"{_num(p['start_soc_pct'])}%{started_as(replan)}, and must end the period with at "
+        f"least as much stored, so no tariff gains from emptying it.",
     ]
     if p.get("export_allowed", True):
         out.append("It may sell stored energy to the grid when that pays.")
@@ -282,8 +296,15 @@ def replan_notes(replan, results):
         notes.append(f"{name} had no export price for {n} half-hour{'s' if n != 1 else ''} "
                      f"in which nothing was exported in reality. The plan used the price "
                      f"from the half-hour before.")
-    notes.append("The plan is worked out in steps of one hundredth of the battery's size, so "
-                 "it can be a few pence a day away from the very best plan.")
+    failed = [names.get(k, k) for k in replan.get("failed") or []]
+    if failed:
+        notes.append(f"{_join_names(failed)} could not be re-planned within the rules, so "
+                     f"{'it has' if len(failed) == 1 else 'they have'} no re-planned figure. "
+                     f"Please report this, with the period chosen.")
+    step = replan.get("step_kwh")
+    step_txt = f"steps of {_num(step)} kWh" if step else "small steps"
+    notes.append(f"The plan is worked out in {step_txt} of stored energy, so it can be a few "
+                 f"pence a day dearer than the very best plan, never cheaper.")
     return notes
 
 
@@ -351,11 +372,21 @@ def replan_section_html(comparison):
                         f'the weather and the house\'s use in advance is worth, so treat a '
                         f'difference between two tariffs smaller than {gbp(-gap)} with care.</p>')
         else:
+            start = (replan.get("params") or {}).get("start_soc_pct")
+            end = replan.get("recorded_end_soc_pct")
+            if start is not None and end is not None and end < start - 1.0:
+                why = (f'Your battery ended the period at {_num(end)}%, below the '
+                       f'{_num(start)}% it started at, which the model does not allow, so '
+                       f'that may explain it. If not, one of the battery figures below may '
+                       f'be wrong for your system.')
+            else:
+                why = ('That usually means one of the battery figures below is wrong for '
+                       'your system, such as the lowest charge kept or the round trip. '
+                       'Check them in Configure.')
             gap_html = (f'<p class="note warn">On your own prices the re-plan comes to '
                         f'{gbp(own["replan_total_p"])}, {gbp(gap)} more than the '
-                        f'{gbp(own["total_cost_p"])} you paid. Your battery did better than '
-                        f'the model, which usually means one of the battery figures below is '
-                        f'wrong for your system. Check them in Configure.</p>')
+                        f'{gbp(own["total_cost_p"])} you paid: your battery did better than '
+                        f'the model. {why}</p>')
 
     assumptions = "\n    ".join(f"<li>{a}</li>" for a in replan_assumptions(replan))
     notes = "\n    ".join(f"<li>{n}</li>" for n in replan_notes(replan, results))
@@ -366,7 +397,7 @@ def replan_section_html(comparison):
   not a measurement: the plan knows every half-hour's solar and use in advance, which no
   real battery controller does, so every figure here is a best case. The same half-hours
   and standing charges are used as above, so the two tables differ only in what the battery
-  did. The lowest figure is still not a recommendation to switch: check eligibility and
+  did, and for your own row in the export price, as the notes below explain. The lowest figure is still not a recommendation to switch: check eligibility and
   which export tariffs each one allows first.</p>
   {gap_html}
   <table>

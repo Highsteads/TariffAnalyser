@@ -841,24 +841,34 @@ def run_comparison(
     # day whose price matches a neighbouring day's (a flat tariff), and other
     # days are paid half-hour by half-hour at the export tariff that goes with
     # the tariff you are on now (Flux Export with Flux), else at the export
-    # setting.
+    # setting. A day whose price equals one of that export tariff's own
+    # prices that day is not taken as flat either: two winter days on Flux
+    # that only sold in the 4pm-7pm band both record the peak price.
     own_pair = IMPORT_TARIFFS.get(live_standing_key(current_tariff_name) or "", {}).get(
         "export_tariff")
     own_export_key = own_pair or export_tariff_key
-    flat_days = flat_export_days(recorded_export)
+    own_spec = EXPORT_TARIFFS[own_export_key]
+    band_prices = {}
+    for r in slot_rates:
+        q = book.rate(own_export_key, own_spec, r[4], r[5], "export")[0]
+        if q is not None:
+            band_prices.setdefault(r[0][:10], set()).add(round(q, 4))
+    kept_days = {d for d in flat_export_days(recorded_export)
+                 if not any(abs(recorded_export[d] - q) < 0.0001
+                            for q in band_prices.get(d, ()))}
 
     def _own_export(s, e, day):
         p = recorded_export.get(day)
-        if p is not None and day in flat_days:
+        if p is not None and day in kept_days:
             return p
-        return book.rate(own_export_key, EXPORT_TARIFFS[own_export_key], s, e, "export")[0]
+        return book.rate(own_export_key, own_spec, s, e, "export")[0]
 
     replan = _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
                              ranked_keys, standing_by_key, results, _own_export)
     if replan is not None:
         replan["own_export_key"] = own_export_key
         period = {r[0][:10] for r in slot_rates}
-        replan["own_export_flat_days"] = sorted(period & flat_days & set(recorded_export))
+        replan["own_export_flat_days"] = sorted(period & kept_days)
 
     return {
         "standing_day_fractions": day_fractions,
@@ -922,6 +932,10 @@ def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
                          was taken from the half-hour before}
         own_gap_p        your own tariff re-planned minus what you paid, or
                          None when the actual row is not ranked
+        step_kwh         the size of the planner's steps
+        failed           keys whose plan broke its own rules (should never
+                         happen; those rows are left without figures)
+        recorded_end_soc_pct  where the real battery ended the period
     """
     if battery is None:
         return None
@@ -937,7 +951,9 @@ def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
     estimate = battery_replan.estimate_battery(rows, spans)
     params, sources, reason = battery_replan.resolve(battery, estimate)
     block = {"available": False, "reason": reason, "params": params, "sources": sources,
-             "estimate": estimate, "export_prices_filled": {}, "own_gap_p": None}
+             "estimate": estimate, "export_prices_filled": {}, "own_gap_p": None,
+             "recorded_end_soc_pct": next((float(r[7]) for r in reversed(rows)
+                                           if r[7] is not None), None)}
     if params is None:
         return block
     if not ranked_keys:
@@ -963,8 +979,14 @@ def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
             1 for p, c in zip(raw_exp, common_flags) if c and p is None)
         signature = (tuple(imp), tuple(exp))
         if signature not in cache:
-            cache[signature] = battery_replan.plan(loads, hours, imp, exp, params,
-                                                   common_flags)
+            try:
+                cache[signature] = battery_replan.plan(loads, hours, imp, exp, params,
+                                                       common_flags)
+            except battery_replan.PlanError:
+                cache[signature] = None
+        if cache[signature] is None:
+            block.setdefault("failed", []).append(key)
+            continue
         plans[key] = cache[signature]
 
     for result in results:
@@ -979,7 +1001,8 @@ def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
         result["replan_net_p"]    = got["net_p"]
         result["replan_total_p"]  = round(total, 2)
         result["replan_change_p"] = round(total - result["total_cost_p"], 2)
-        result["replan_kwh"] = {k: got[k] for k in got if k.endswith("_kwh")}
+        result["replan_kwh"] = {k: got[k] for k in got
+                                if k.endswith("_kwh") and k != "step_kwh"}
         if key == "tracker":
             block["own_gap_p"] = result["replan_change_p"]
 
@@ -987,6 +1010,7 @@ def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
         first = next(iter(plans.values()))
         params["end_soc_pct"]   = first["end_soc_pct"]
         params["start_soc_pct"] = first["start_soc_pct"]
+        block["step_kwh"] = first["step_kwh"]
         block["available"] = True
         block["reason"] = ""
     else:

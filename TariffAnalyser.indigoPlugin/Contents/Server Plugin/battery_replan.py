@@ -15,7 +15,8 @@
 # depend on the tariff. What is left to choose is how much the battery charges
 # or discharges in each record. This module finds the cheapest such plan for a
 # tariff's prices by dynamic programming over the battery's stored energy,
-# split into STATE_STEPS equal steps: a backward pass works out, for every
+# above the reserve split into equal steps (see _steps_for): a backward
+# pass works out, for every
 # record and every level of charge, the cheapest cost from there to the end of
 # the period; a forward pass then follows the cheapest choices from the
 # starting level. Besides every whole step, each record also tries the exact
@@ -24,9 +25,10 @@
 # straight line, so the plan is not forced onto whole steps.
 #
 # On the author's records, 7-day windows in July, September and December
-# 2026 came out between 0.1p and 3.2p a day dearer than the exact optimum
+# 2026 came out between 0p and 0.6p a day dearer than the exact optimum
 # found by a mixed-integer solver, and never cheaper (a cheaper answer would
-# mean the planner was breaking a rule).
+# mean the planner was breaking a rule). In records outside the comparison's
+# common half-hours the battery stands still (see plan()).
 #
 # What the model assumes, so the report can say it:
 # - it knows every record's solar and use in advance (perfect foresight), so it
@@ -45,11 +47,17 @@
 import math
 from array import array
 
-# Levels of stored energy the planner chooses between: the battery's usable
-# size divided into this many steps. 100 keeps a year of records for ten
-# tariffs to well under a minute in pure Python (220 days took about 7 s on
-# the author's server); 400 steps changed the cost by under 3.3p a day.
+# Levels of stored energy the planner chooses between: the energy between
+# the reserve and full is split into steps of at least STEP_KWH, and into
+# no fewer than MIN_STEPS and no more than STATE_STEPS of them. The time
+# taken grows with the levels times the moves a record allows (power over
+# step), so a floor on the step keeps a small, powerful battery quick. On the
+# author's records (28 kWh above the reserve, 100 steps of 0.28 kWh) a year
+# for ten tariffs took about 11 s; one tariff over a year took 1 s for a
+# 5 kWh battery at 10 kW and 7 s for 35 kWh at 30 kW.
 STATE_STEPS = 100
+MIN_STEPS   = 20
+STEP_KWH    = 0.25
 
 DEFAULT_ROUND_TRIP_PCT = 90.0
 # Used when the records say nothing about the battery's lowest level.
@@ -71,8 +79,8 @@ _RESERVE_PERCENTILE    = 0.01
 # estimate is trusted.
 _MIN_SOC_TRAVEL        = 20.0
 
-# What a step of charge left at the end is worth, in pence (see plan()).
-_KEEP_P                = 0.001
+# What a kWh left in the battery at the end is worth, in pence (see plan()).
+_KEEP_P_PER_KWH        = 0.01
 
 INF = float("inf")
 
@@ -270,12 +278,15 @@ class _Model:
         self.imp    = imp
         self.exp    = exp
         cap         = params["capacity_kwh"]
-        self.step   = cap / STATE_STEPS
-        self.lo     = min(STATE_STEPS, int(math.ceil(params["reserve_pct"] / 100.0 * cap
-                                                   / self.step - 1e-9)))
-        self.size   = STATE_STEPS - self.lo + 1
-        start_i     = int(round(params["start_soc_pct"] / 100.0 * cap / self.step))
-        self.start  = min(self.size - 1, max(0, start_i - self.lo))
+        self.cap    = cap
+        self.floor_kwh = params["reserve_pct"] / 100.0 * cap
+        usable      = cap - self.floor_kwh
+        steps       = _steps_for(usable)
+        self.step   = usable / steps
+        self.size   = steps + 1
+        start_kwh   = params["start_soc_pct"] / 100.0 * cap - self.floor_kwh
+        self.start  = min(steps, max(0, int(round(start_kwh / self.step))))
+        self.idle   = set()
         self.eta    = math.sqrt(params["round_trip_pct"] / 100.0)
         self.power  = params["power_kw"]
         self.export_allowed = params["export_allowed"]
@@ -307,19 +318,27 @@ class _Model:
         imp, paid, _waste, ac = f
         return imp * self.imp[r] - paid * self.exp[r] + (self.wear * -ac if ac < 0 else 0.0)
 
+    def limits(self, r):
+        """(most it can rise, most it can fall) in record r, in steps."""
+        h = self.hours[r]
+        return (min(self.power * h * self.eta / self.step, self.size - 1),
+                min(self.power * h / self.eta / self.step, self.size - 1))
+
     def choices(self, r):
         """[(move in steps, cost), ...] for record r: every whole step the
         power allows, plus the exact moves the best plan is usually made of,
         which seldom fall on a whole step: full power either way, soaking up
         exactly the spare solar, covering exactly the house, and charging
-        exactly the spare solar above the export limit."""
+        exactly the spare solar above the export limit. A record outside the
+        comparison (see plan()) allows only standing still."""
+        if r in self.idle:
+            return [(0, self.cost(r, 0))]
         h = self.hours[r]
-        up   = self.power * h * self.eta / self.step      # most it can rise
-        down = self.power * h / self.eta / self.step      # most it can fall
+        up, down = self.limits(r)
         moves = set(range(-min(self.size - 1, int(down + 1e-9)),
                           min(self.size - 1, int(up + 1e-9)) + 1))
-        moves.add(min(up, self.size - 1))
-        moves.add(-min(down, self.size - 1))
+        moves.add(up)
+        moves.add(-down)
         load = self.loads[r]
         if load < 0:
             moves.add(min(-load * self.eta / self.step, up))
@@ -328,6 +347,17 @@ class _Model:
         elif load > 0:
             moves.add(-min(load / self.eta / self.step, down))
         return [(m, self.cost(r, m)) for m in sorted(moves)]
+
+
+def _steps_for(usable_kwh):
+    """How many steps the energy between the reserve and full is split into."""
+    return max(MIN_STEPS, min(STATE_STEPS, int(math.ceil(usable_kwh / STEP_KWH - 1e-9))))
+
+
+class PlanError(Exception):
+    """The planner could not keep to its own rules. It should never happen;
+    the caller reports the tariff as not re-planned rather than show a
+    figure that broke them."""
 
 
 def _shifted(values, move, size):
@@ -355,15 +385,20 @@ def _shifted(values, move, size):
 
 def _value_at(values, level):
     """values read at a level that may lie between whole levels (by a
-    straight line), or INF outside the battery."""
+    straight line), or INF outside the battery. A hair either side of a
+    whole level is that level, as in _shifted, so the forward pass reads
+    exactly what the backward pass counted on."""
     top = len(values) - 1
     if level < -1e-9 or level > top + 1e-9:
         return INF
-    level = min(max(level, 0.0), float(top))
-    k = int(math.floor(level))
+    k = math.floor(level)
     w = level - k
-    if k >= top or w < 1e-9:
-        return values[min(k, top)]
+    if w > 1 - 1e-9:
+        k, w = k + 1, 0.0
+    if w < 1e-9:
+        return values[k] if 0 <= k <= top else INF
+    if k < 0 or k + 1 > top:
+        return INF
     return (1.0 - w) * values[k] + w * values[k + 1]
 
 
@@ -376,7 +411,10 @@ def plan(loads, hours, imp, exp, params, counted=None):
              (see fill_prices)
     params:  resolve()'s answer
     counted: per record, whether it counts in the totals (the comparison's
-             common half-hours); None = all
+             common half-hours); None = all. In a record that does not
+             count the battery stands still: its prices there are only
+             copies of a neighbour's, and a plan built on them could store
+             energy at a price the totals never see.
 
     Returns a dict of totals over the counted records: import_p, export_p,
     wear_p, net_p (import - export + wear), import_kwh, export_kwh,
@@ -384,10 +422,14 @@ def plan(loads, hours, imp, exp, params, counted=None):
     charge taken from the grid), charge_kwh and discharge_kwh (battery, AC
     side), resold_kwh (export beyond the solar the house had spare, so at
     least that much was bought from the grid and sold back), plus
-    start_soc_pct and end_soc_pct for the whole run."""
+    start_soc_pct and end_soc_pct for the whole run and step_kwh. Raises
+    PlanError if the plan would break its own rules."""
     n = len(loads)
     model = _Model(loads, hours, imp, exp, params)
     size = model.size
+    top = size - 1
+    if counted is not None:
+        model.idle = {r for r in range(n) if not counted[r]}
 
     # Backward pass: best[r][j] is the cheapest cost from the start of record r
     # to the end of the period from level j, read between levels by a
@@ -395,7 +437,8 @@ def plan(loads, hours, imp, exp, params, counted=None):
     # Each step left at the end is worth a thousandth of a penny, far too
     # little to buy for, so that where storing spare solar and throwing it
     # away cost the same, the plan stores it.
-    later = [-_KEEP_P * j if j >= model.start else INF for j in range(size)]
+    keep = _KEEP_P_PER_KWH * model.step
+    later = [-keep * j if j >= model.start else INF for j in range(size)]
     best = [None] * (n + 1)
     best[n] = array("d", later)
     for r in range(n - 1, -1, -1):
@@ -409,7 +452,11 @@ def plan(loads, hours, imp, exp, params, counted=None):
 
     # Forward pass: follow the cheapest choice from the starting level. Of
     # equal choices the smallest change wins, so the battery does not cycle
-    # for nothing.
+    # for nothing. The level can fall between whole levels here, so besides
+    # the record's own moves it may also move onto a whole level: the one
+    # above or below, full, or where it started. Moving onto full is what
+    # keeps a plan that must end full able to (a move the backward pass
+    # counted on from the whole level below can overshoot from in between).
     t = {"import_p": 0.0, "export_p": 0.0, "wear_p": 0.0, "import_kwh": 0.0,
          "export_kwh": 0.0, "wasted_kwh": 0.0, "grid_charge_kwh": 0.0,
          "charge_kwh": 0.0, "discharge_kwh": 0.0}
@@ -418,7 +465,14 @@ def plan(loads, hours, imp, exp, params, counted=None):
     for r in range(n):
         nxt = best[r + 1]
         pick, pick_val = None, INF
-        for move, c in model.choices(r):
+        options = model.choices(r)
+        if r not in model.idle:
+            up, down = model.limits(r)
+            for target in {math.floor(j), math.ceil(j), top, model.start}:
+                move = target - j
+                if -down - 1e-9 <= move <= up + 1e-9 and abs(move) > 1e-12:
+                    options.append((move, model.cost(r, move)))
+        for move, c in options:
             if c == INF:
                 continue
             level = j + move
@@ -431,10 +485,10 @@ def plan(loads, hours, imp, exp, params, counted=None):
             if pick is None or val < pick_val - tol or (
                     abs(val - pick_val) <= tol and abs(move) < abs(pick)):
                 pick, pick_val = move, val
-        if pick is None:      # cannot happen: standing still is always allowed
-            pick = 0
+        if pick is None:
+            raise PlanError(f"no allowed move in record {r}")
         imp_k, paid, waste, ac = model.flows(r, pick)
-        j = min(max(j + pick, 0.0), size - 1.0)
+        j = min(max(j + pick, 0.0), float(top))
         if counted is not None and not counted[r]:
             continue
         spare += max(0.0, -loads[r])
@@ -450,10 +504,14 @@ def plan(loads, hours, imp, exp, params, counted=None):
         t["export_kwh"] += paid
         t["wasted_kwh"] += waste
 
+    if j < model.start - 1e-6:
+        raise PlanError(f"the plan ends at level {j:.3f}, below where it started "
+                        f"({model.start})")
     t["resold_kwh"] = max(0.0, t["export_kwh"] - spare)
     cap = params["capacity_kwh"]
     out = {k: round(v, 3 if k.endswith("_kwh") else 2) for k, v in t.items()}
     out["net_p"] = round(t["import_p"] - t["export_p"] + t["wear_p"], 2)
-    out["start_soc_pct"] = round((model.start + model.lo) * model.step / cap * 100.0, 1)
-    out["end_soc_pct"] = round((j + model.lo) * model.step / cap * 100.0, 1)
+    out["start_soc_pct"] = round((model.floor_kwh + model.start * model.step) / cap * 100.0, 1)
+    out["end_soc_pct"] = round((model.floor_kwh + j * model.step) / cap * 100.0, 1)
+    out["step_kwh"] = round(model.step, 3)
     return out

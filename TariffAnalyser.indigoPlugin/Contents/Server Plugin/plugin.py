@@ -562,7 +562,7 @@ class Plugin(indigo.PluginBase):
             return 6.09
 
     def _build_octopus_config(self):
-        """Resolve Octopus credentials — IndigoSecrets.py first, PluginConfig
+        """Resolve Octopus credentials - IndigoSecrets.py first, PluginConfig
         fallback. Per the global secrets policy, PluginConfig must provide a
         usable channel for users who don't maintain IndigoSecrets.py."""
         prefs = self.pluginPrefs
@@ -598,11 +598,11 @@ class Plugin(indigo.PluginBase):
         """Fetch/refresh the last N days of daily_summary data from Octopus API."""
         db_path = self._db_path()
         if not os.path.exists(db_path):
-            log(f"{label} Timeseries DB not found — skipping.", level="WARNING")
+            log(f"{label} Timeseries DB not found - skipping.", level="WARNING")
             return False
 
         if not self._have_octopus_creds():
-            log(f"{label} Octopus API key not configured — set in IndigoSecrets.py OR "
+            log(f"{label} Octopus API key not configured - set in IndigoSecrets.py OR "
                 f"Plugins -> Tariff Analyser -> Configure.", level="WARNING")
             return False
 
@@ -781,7 +781,7 @@ class Plugin(indigo.PluginBase):
         agile_db = self._agile_db_path()
         if not agile_db:
             log("[Prices] Agile price cache unavailable (Indigo install folder not "
-                "known yet) — try again shortly.", level="WARNING")
+                "known yet) - try again shortly.", level="WARNING")
             return
         log(f"[Prices] Fetching Agile prices {date_from} to {date_to} "
             f"(region {self._region()})")
@@ -847,7 +847,7 @@ class Plugin(indigo.PluginBase):
             log(f"{self.pluginDisplayName} v{self.pluginVersion}")
 
     def testOctopusApi(self, valuesDict=None, typeId=None):
-        """Menu: Test Octopus API Connection — checks the public Agile products
+        """Menu: Test Octopus API Connection - checks the public Agile products
         endpoint (no auth) and the discovered Agile import/export product codes,
         so a user can confirm connectivity + region before running a comparison.
         Full banner first (fleet convention) so the log dump is support-ready."""
@@ -863,7 +863,7 @@ class Plugin(indigo.PluginBase):
                     log(f"[APITest] Agile {direction}: product={code} tariff={tariff}")
                 else:
                     log(f"[APITest] Agile {direction}: NO product discovered "
-                        f"(region {region}) — check region setting", level="WARNING")
+                        f"(region {region}) - check region setting", level="WARNING")
                     ok = False
             except Exception as exc:
                 log(f"[APITest] Agile {direction} discovery FAILED: {exc}", level="ERROR")
@@ -874,7 +874,7 @@ class Plugin(indigo.PluginBase):
         log(f"[APITest] Cached Agile export: {earliest_e or '(none)'} .. {latest_e or '(none)'}")
         creds = "yes" if self._have_octopus_creds() else "NO (metered consumption unavailable)"
         log(f"[APITest] Metered-data credentials configured: {creds}")
-        log(f"[APITest] Result: {'PASSED' if ok else 'issues found — see warnings above'}")
+        log(f"[APITest] Result: {'PASSED' if ok else 'issues found - see warnings above'}")
 
     def menuToggleTimestamps(self):
         self.timestamp_enabled = not self.timestamp_enabled
@@ -923,7 +923,7 @@ class Plugin(indigo.PluginBase):
         )
 
         if comparison.get("slots", 0) == 0:
-            log("[Action] No data for period — report skipped.", level="WARNING")
+            log("[Action] No data for period - report skipped.", level="WARNING")
             return
 
         export_name = tariff_engine.EXPORT_TARIFFS[self._export_tariff_key()]["name"]

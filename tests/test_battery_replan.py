@@ -58,9 +58,9 @@ def test_charges_at_night_for_the_dear_hours():
 
 def test_round_trip_loss_is_paid_for():
     # 81% round trip: 4 kWh out needs 4 / 0.81 in, at 5p. Charging moves in
-    # whole steps of a hundredth of the battery, so allow one step's price.
+    # whole steps (here 0.25 kWh), so allow one step's price.
     t = _plan([0, 0, 2, 2], [5, 5, 30, 30], round_trip_pct=81.0)
-    assert t["net_p"] == pytest.approx(4 / 0.81 * 5, abs=0.1 / 0.9 * 5 + 0.01)
+    assert t["net_p"] == pytest.approx(4 / 0.81 * 5, abs=0.25 / 0.9 * 5 + 0.01)
     assert t["net_p"] >= 4 / 0.81 * 5 - 1e-6
 
 
@@ -144,10 +144,97 @@ def test_export_limit_throws_away_what_a_full_battery_cannot_take():
 
 
 def test_counted_records_only_are_totalled():
+    # The battery stands still in the record that does not count, so it only
+    # charges for the one dear record that does.
     t = _plan([0, 0, 2, 2], [5, 5, 30, 30], counted=[True, True, True, False])
-    # The plan is the same; only the first three records are added up.
-    assert t["import_kwh"] == pytest.approx(4.0, abs=0.01)
+    assert t["import_kwh"] == pytest.approx(2.0, abs=0.01)
     assert t["discharge_kwh"] == pytest.approx(2.0, abs=0.01)
+
+
+def test_no_charging_at_a_copied_price_outside_the_comparison():
+    # The first record's price is only a copy (it is outside the common
+    # half-hours); a negative one must not fill the battery for free.
+    t = _plan([0, 2], [-50, 30], counted=[False, True])
+    assert t["net_p"] == pytest.approx(60.0, abs=0.01)
+    assert t["charge_kwh"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_battery_that_starts_full_ends_full():
+    # Half-hour records and losses put the level between whole steps; the
+    # plan must still end full (found by the review of c455522).
+    loads = [0.5] * 48
+    imp = [13.9 if 4 <= i < 10 else 32.5 if 32 <= i < 38 else 23.2 for i in range(48)]
+    exp = [4.2 if 4 <= i < 10 else 27.7 if 32 <= i < 38 else 9.7 for i in range(48)]
+    p = _params(capacity_kwh=13.5, power_kw=5.0, round_trip_pct=90.0, reserve_pct=10.0,
+                start_soc_pct=100.0)
+    t = br.plan(loads, [0.5] * 48, imp, exp, p)
+    assert t["end_soc_pct"] >= t["start_soc_pct"] - 1e-9
+    p99 = dict(p, start_soc_pct=99.0)
+    t99 = br.plan(loads, [0.5] * 48, imp, exp, p99)
+    # Starting a little lower can only cost the same or less, never much more.
+    assert t["net_p"] <= t99["net_p"] + 15.0
+
+
+def test_plans_keep_every_rule_on_random_cases():
+    import random
+    rng = random.Random(11)
+    for case in range(60):
+        n = rng.choice([12, 48])
+        h = rng.choice([0.5, 1 / 12, 0.4])
+        loads = [rng.uniform(-3, 3) for _ in range(n)]
+        imp = [rng.uniform(-5, 40) for _ in range(n)]
+        exp = [rng.uniform(0, 30) for _ in range(n)]
+        p = _params(capacity_kwh=rng.choice([5.0, 13.5, 35.0]),
+                    power_kw=rng.choice([3.0, 5.0, 10.0]),
+                    round_trip_pct=rng.choice([85.0, 90.0, 100.0]),
+                    reserve_pct=rng.choice([0.0, 10.0, 20.0, 80.0]),
+                    start_soc_pct=rng.choice([100.0, 99.7, 50.0, 0.0]),
+                    export_allowed=rng.random() < 0.5,
+                    export_limit_kw=rng.choice([None, 0.0, 2.0]))
+        p["start_soc_pct"] = max(p["start_soc_pct"], p["reserve_pct"])
+        counted = [rng.random() < 0.9 for _ in range(n)]
+        t = br.plan(loads, [h] * n, imp, exp, p, counted)
+        assert t["end_soc_pct"] >= t["start_soc_pct"] - 1e-6, case
+        assert t["charge_kwh"] >= 0 and t["discharge_kwh"] >= 0
+        if p["export_limit_kw"] == 0.0:
+            assert t["export_kwh"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_reading_between_levels_matches_both_passes():
+    # The forward pass (_value_at) must read exactly what the backward pass
+    # (_shifted) counted on, including a hair either side of a whole level.
+    import random
+    rng = random.Random(3)
+    inf = br.INF
+    for _ in range(300):
+        size = rng.randint(2, 8)
+        values = [inf if rng.random() < 0.3 else rng.uniform(-5, 5) for _ in range(size)]
+        move = rng.choice([rng.uniform(-size, size), rng.randint(-size, size) - 1e-12,
+                           rng.randint(-size, size) + 1e-12])
+        shifted = br._shifted(values, move, size)
+        for i in range(size):
+            got = br._value_at(values, i + move)
+            if shifted[i] == inf:
+                assert got == inf
+            else:
+                assert got == pytest.approx(shifted[i], abs=1e-9)
+
+
+def test_a_plan_ending_below_its_start_is_refused(monkeypatch):
+    # Blind the forward pass to the end rule: it must refuse, not report.
+    def blind(values, level):
+        top = len(values) - 1
+        return 0.0 if -1e-9 <= level <= top + 1e-9 else br.INF
+    monkeypatch.setattr(br, "_value_at", blind)
+    with pytest.raises(br.PlanError):
+        _plan([2, 2], [30, 30], start_soc_pct=100.0)
+
+
+def test_step_size_follows_the_battery():
+    assert br._steps_for(5.0) == 20
+    assert br._steps_for(10.0) == 40
+    assert br._steps_for(28.0) == 100
+    assert br._steps_for(0.4) == br.MIN_STEPS
 
 
 def test_planner_never_beats_the_rules_on_random_cases():
@@ -337,6 +424,29 @@ def test_own_row_export_follows_the_flux_pairing(tmp):
     assert kwh > 0 and own["replan_export_p"] / kwh < 60
 
 
+def test_a_day_at_a_band_price_is_not_taken_as_flat(tmp):
+    # Two Flux days that only sold in the peak band both record the peak
+    # price; that is not a flat export tariff.
+    peak = te.EXPORT_TARIFFS["flux_export"]["peak_p"]
+    c = te.run_comparison(_timeseries(tmp), "", "F", date(2026, 7, 1), date(2026, 7, 1),
+                          import_tariff_keys=["tracker"], current_tariff_name="Octopus Flux",
+                          recorded_export={"2026-06-30": peak, "2026-07-01": peak},
+                          battery={"enabled": True})
+    assert c["replan"]["own_export_flat_days"] == []
+    own = next(r for r in c["results"] if r["tariff_key"] == "tracker")
+    assert own["replan_export_p"] / own["replan_kwh"]["export_kwh"] < peak - 1
+
+
+def test_a_plan_that_breaks_its_rules_is_left_out(tmp, monkeypatch):
+    def broken(*a, **k):
+        raise br.PlanError("test")
+    monkeypatch.setattr(br, "plan", broken)
+    c = _compare(tmp, {"enabled": True})
+    assert c["replan"]["available"] is False
+    assert set(c["replan"]["failed"]) >= {"go", "cosy"}
+    assert all(r.get("replan_total_p") is None for r in c["results"])
+
+
 def test_own_row_keeps_a_flat_recorded_export_price(tmp):
     c = te.run_comparison(_timeseries(tmp), "", "F", date(2026, 7, 1), date(2026, 7, 1),
                           import_tariff_keys=["tracker"], current_tariff_name="Octopus Flux",
@@ -379,6 +489,26 @@ def test_whole_report_carries_the_section_and_the_right_battery_note(tmp):
         assert err is None
         html = open(path, encoding="utf-8").read()
         assert want in html and unwanted not in html
+
+
+def test_dearer_own_row_points_at_a_battery_that_ended_low(tmp):
+    c = _compare(tmp, {"enabled": True, "power_kw": "1"})
+    c["replan"]["recorded_end_soc_pct"] = 20.0
+    c["replan"]["params"]["start_soc_pct"] = 30.0
+    c["replan"]["own_gap_p"] = 50.0
+    html = rg.replan_section_html(c)
+    assert "ended the period at 20%" in html
+    c["replan"]["recorded_end_soc_pct"] = 30.0
+    assert "battery figures below is wrong" in rg.replan_section_html(c)
+
+
+def test_start_wording_follows_the_records():
+    rp = {"params": {"start_soc_pct": 15.0}, "estimate": {"start_soc_pct": 15.0}}
+    assert rg.started_as(rp) == ", as yours did"
+    rp = {"params": {"start_soc_pct": 20.0}, "estimate": {"start_soc_pct": 5.0}}
+    assert "below the lowest" in rg.started_as(rp)
+    rp = {"params": {"start_soc_pct": 10.0}, "estimate": {"start_soc_pct": None}}
+    assert "do not say" in rg.started_as(rp)
 
 
 def test_assumption_sentences_cover_export_rules():
