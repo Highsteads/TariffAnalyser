@@ -2,7 +2,7 @@
 
 **See what your own half-hourly electricity use would have cost on ten UK tariffs, from inside Indigo.**
 
-**Version:** 1.14.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
+**Version:** 1.14.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
 
 **[Read the full guide](https://highsteads.github.io/TariffAnalyser/)** — setting up, what the reports show, and what to do when something goes wrong.
 
@@ -40,6 +40,8 @@ It needs [SigenEnergyManager](https://github.com/Highsteads/SigenEnergyManager) 
 The [full guide](https://highsteads.github.io/TariffAnalyser/) goes through each step, explains every setting and every figure in the reports, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.14.1** — Where a re-planned tariff sells energy bought from the grid, the note now says that Octopus encourages this but is not obliged by its export terms to pay for it. No figure changes.
 
 **v1.14.0** — The Tariff Comparison gains a second table with the battery re-planned for each tariff: the cheapest way it could have charged and discharged on that tariff's prices, with the solar and house use you really had. Your battery's size, power and lowest charge are read from your records unless you set them in the new **Battery Re-plan** settings, where you can also set the round trip, whether the battery may sell to the grid, an export limit and a wear cost. The first table, with the battery as it was, is unchanged. It is a best case, not a forecast.
 

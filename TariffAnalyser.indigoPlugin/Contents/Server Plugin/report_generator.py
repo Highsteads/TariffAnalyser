@@ -286,9 +286,11 @@ def replan_notes(replan, results):
     if resold:
         parts = _join_names(f"{n} (about {k:.0f} kWh)" for n, k in resold)
         notes.append(f"On {parts}, the re-plan sells more than the solar the house had spare, "
-                     f"so it buys from the grid to sell back. Some export tariffs do not pay "
-                     f"for energy bought from the grid. If yours is one, untick \"Let the "
-                     f"battery sell to the grid\" in Configure.")
+                     f"so it buys from the grid to sell back. Octopus encourages this, but its "
+                     f"export terms say it is not obliged to pay for energy bought from the "
+                     f"grid, and some other export tariffs do not pay for it, so these figures "
+                     f"rely on being paid. If you would not be, untick \"Let the battery sell "
+                     f"to the grid\" in Configure.")
 
     filled = replan.get("export_prices_filled") or {}
     gaps = [(names.get(k, k), n) for k, n in filled.items() if n and k in names]

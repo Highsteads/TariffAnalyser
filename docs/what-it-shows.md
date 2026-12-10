@@ -54,7 +54,7 @@ Below the ranking, **With the battery re-planned for each tariff** gives each ta
 
 A note above the table compares your own tariff's re-planned cost with what you paid. Because the plan knows the weather and the house's use in advance, it usually comes out a little cheaper, and a gap between two tariffs smaller than that should be read with care. If it comes out dearer, your battery beat the model, which usually means one of the battery settings is wrong.
 
-Below the table the report lists the battery it planned with and where each figure came from: your setting, your records or the plugin's default. It also warns if a tariff's plan sells more than the house had spare, which means buying from the grid to sell back. Some export tariffs do not pay for that; if yours is one, untick **Let the battery sell to the grid**.
+Below the table the report lists the battery it planned with and where each figure came from: your setting, your records or the plugin's default. It also warns if a tariff's plan sells more than the house had spare, which means buying from the grid to sell back. Octopus encourages this, but [its export terms](https://octopus.energy/policies/export-tariffs-terms-conditions/) say it is not obliged to pay for it, and some other export tariffs do not, so those figures rely on being paid. If you would not be, untick **Let the battery sell to the grid**.
 
 ### The monthly breakdown
 

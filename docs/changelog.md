@@ -7,6 +7,10 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.14.1 - 10 December 2026
+
+- Where a re-planned tariff sells energy bought from the grid, the note now says that Octopus encourages this but its export terms say it is not obliged to pay for it, so those figures rely on being paid. No figure changes.
+
 ## 1.14.0 - 10 December 2026
 
 - The Tariff Comparison has a second table, **With the battery re-planned for each tariff**. For each tariff it works out the cheapest way the battery could have charged and discharged on that tariff's prices, with the solar you had and the electricity the house used, and prices the result over the same half-hours and standing charges as the first table. It is a best case: the plan knows every half-hour's solar and use in advance, which no real controller does.
