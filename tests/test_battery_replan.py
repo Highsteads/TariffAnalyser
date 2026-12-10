@@ -235,6 +235,20 @@ def test_step_size_follows_the_battery():
     assert br._steps_for(10.0) == 40
     assert br._steps_for(28.0) == 100
     assert br._steps_for(0.4) == br.MIN_STEPS
+    # A slow battery gets finer steps: 0.6 kW for half an hour is four steps.
+    assert br._steps_for(10.0, 0.6) == 100
+    assert br._steps_for(10.0, 10.0) == 40
+
+
+def test_a_slow_battery_still_plans_well():
+    # 0.5 kW, half-hour records: 0.25 kWh a record at most. Cheap first half,
+    # dear second half; it should store all it can and use it.
+    n = 8
+    loads = [0.0] * 4 + [0.5] * 4
+    imp = [5.0] * 4 + [30.0] * 4
+    t = br.plan(loads, [0.5] * n, imp, [0.0] * n,
+                _params(power_kw=0.5, round_trip_pct=100.0))
+    assert t["net_p"] == pytest.approx(1.0 * 5 + 1.0 * 30, abs=0.05)
 
 
 def test_planner_never_beats_the_rules_on_random_cases():
@@ -424,6 +438,16 @@ def test_own_row_export_follows_the_flux_pairing(tmp):
     assert kwh > 0 and own["replan_export_p"] / kwh < 60
 
 
+def test_a_day_near_a_band_price_is_not_taken_as_flat(tmp):
+    # The plugin's own peak price can be a little behind what was recorded.
+    peak = te.EXPORT_TARIFFS["flux_export"]["peak_p"] * 1.03
+    c = te.run_comparison(_timeseries(tmp), "", "F", date(2026, 7, 1), date(2026, 7, 1),
+                          import_tariff_keys=["tracker"], current_tariff_name="Octopus Flux",
+                          recorded_export={"2026-06-30": peak, "2026-07-01": peak},
+                          battery={"enabled": True})
+    assert c["replan"]["own_export_flat_days"] == []
+
+
 def test_a_day_at_a_band_price_is_not_taken_as_flat(tmp):
     # Two Flux days that only sold in the peak band both record the peak
     # price; that is not a flat export tariff.
@@ -444,6 +468,7 @@ def test_a_plan_that_breaks_its_rules_is_left_out(tmp, monkeypatch):
     c = _compare(tmp, {"enabled": True})
     assert c["replan"]["available"] is False
     assert set(c["replan"]["failed"]) >= {"go", "cosy"}
+    assert "within the rules" in c["replan"]["reason"]
     assert all(r.get("replan_total_p") is None for r in c["results"])
 
 

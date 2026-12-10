@@ -591,8 +591,8 @@ class Plugin(indigo.PluginBase):
         if _SECRETS_LOADED and _OCTOPUS_API_KEY:
             return "Loaded (from IndigoSecrets.py)"
         if self._have_octopus_creds():
-            return "Loaded (from PluginConfig — IndigoSecrets.py not used)"
-        return "NOT FOUND — set in IndigoSecrets.py or PluginConfig; Octopus features disabled"
+            return "Loaded (from PluginConfig - IndigoSecrets.py not used)"
+        return "NOT FOUND - set in IndigoSecrets.py or PluginConfig; Octopus features disabled"
 
     def _run_daily_summary_update(self, days=DAILY_SUMMARY_ROLLING_DAYS, label="[DailySummary]"):
         """Fetch/refresh the last N days of daily_summary data from Octopus API."""
@@ -1005,6 +1005,10 @@ class Plugin(indigo.PluginBase):
         replan = comparison.get("replan")
         if not replan:
             return
+        if replan.get("failed"):
+            log(f"[Compare] Could not re-plan within the rules, so left without re-planned "
+                f"figures: {', '.join(replan['failed'])}. Please report this with the period "
+                f"chosen.", level="WARNING")
         if not replan.get("available"):
             log(f"[Compare] The battery was not re-planned, because {replan.get('reason')}.")
             return

@@ -52,9 +52,10 @@ from array import array
 # no fewer than MIN_STEPS and no more than STATE_STEPS of them. The time
 # taken grows with the levels times the moves a record allows (power over
 # step), so a floor on the step keeps a small, powerful battery quick. On the
-# author's records (28 kWh above the reserve, 100 steps of 0.28 kWh) a year
-# for ten tariffs took about 11 s; one tariff over a year took 1 s for a
-# 5 kWh battery at 10 kW and 7 s for 35 kWh at 30 kW.
+# author's records (28 kWh above the reserve, 100 steps of 0.28 kWh) the 223
+# days of records there were took about 11 s for ten tariffs (seven different
+# sets of prices); a full year would take about 17 s. One tariff over a year
+# took about 1 s for a 5 kWh battery at 10 kW and 7 s for 35 kWh at 30 kW.
 STATE_STEPS = 100
 MIN_STEPS   = 20
 STEP_KWH    = 0.25
@@ -281,7 +282,7 @@ class _Model:
         self.cap    = cap
         self.floor_kwh = params["reserve_pct"] / 100.0 * cap
         usable      = cap - self.floor_kwh
-        steps       = _steps_for(usable)
+        steps       = _steps_for(usable, params["power_kw"])
         self.step   = usable / steps
         self.size   = steps + 1
         start_kwh   = params["start_soc_pct"] / 100.0 * cap - self.floor_kwh
@@ -349,9 +350,15 @@ class _Model:
         return [(m, self.cost(r, m)) for m in sorted(moves)]
 
 
-def _steps_for(usable_kwh):
-    """How many steps the energy between the reserve and full is split into."""
-    return max(MIN_STEPS, min(STATE_STEPS, int(math.ceil(usable_kwh / STEP_KWH - 1e-9))))
+def _steps_for(usable_kwh, power_kw=None):
+    """How many steps the energy between the reserve and full is split into:
+    steps of STEP_KWH, or smaller for a slow battery so that full power for
+    half an hour is at least four steps (a battery that moved less than one
+    step a record planned badly)."""
+    step = STEP_KWH
+    if power_kw:
+        step = min(step, power_kw * 0.5 / 4.0)
+    return max(MIN_STEPS, min(STATE_STEPS, int(math.ceil(usable_kwh / step - 1e-9))))
 
 
 class PlanError(Exception):
@@ -434,7 +441,7 @@ def plan(loads, hours, imp, exp, params, counted=None):
     # Backward pass: best[r][j] is the cheapest cost from the start of record r
     # to the end of the period from level j, read between levels by a
     # straight line. The plan must end with at least what it started with.
-    # Each step left at the end is worth a thousandth of a penny, far too
+    # Each kWh left at the end is worth a hundredth of a penny, far too
     # little to buy for, so that where storing spare solar and throwing it
     # away cost the same, the plan stores it.
     keep = _KEEP_P_PER_KWH * model.step

@@ -388,3 +388,11 @@ def test_battery_fields_in_the_dialog_match_the_plugin():
                   "batteryReservePct", "exportLimitKw", "batteryWearP"):
         assert ids[field].get("defaultValue") is not None
         assert f'"{field}"' in src
+
+
+def test_event_log_names_tariffs_that_could_not_be_re_planned(env):
+    stub, _secrets, tmp = env
+    _mod, p = _plugin(tmp)
+    p._log_replan_summary({"replan": {"available": False, "failed": ["go"],
+                                      "reason": "no tariff could be re-planned"}})
+    assert any("go" in m and "Please report" in m for m in _warnings(stub))

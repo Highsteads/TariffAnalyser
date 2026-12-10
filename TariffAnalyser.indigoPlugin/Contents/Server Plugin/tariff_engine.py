@@ -841,9 +841,11 @@ def run_comparison(
     # day whose price matches a neighbouring day's (a flat tariff), and other
     # days are paid half-hour by half-hour at the export tariff that goes with
     # the tariff you are on now (Flux Export with Flux), else at the export
-    # setting. A day whose price equals one of that export tariff's own
-    # prices that day is not taken as flat either: two winter days on Flux
-    # that only sold in the 4pm-7pm band both record the peak price.
+    # setting. A day whose price is within 5% of one of that export tariff's
+    # own prices that day is not taken as flat either: two winter days on
+    # Flux that only sold in the 4pm-7pm band both record the peak price, and
+    # the plugin's own copy of that price can be a little out of date (the
+    # table's 27.69p peak against about 28.4p recorded here in December).
     own_pair = IMPORT_TARIFFS.get(live_standing_key(current_tariff_name) or "", {}).get(
         "export_tariff")
     own_export_key = own_pair or export_tariff_key
@@ -854,7 +856,7 @@ def run_comparison(
         if q is not None:
             band_prices.setdefault(r[0][:10], set()).add(round(q, 4))
     kept_days = {d for d in flat_export_days(recorded_export)
-                 if not any(abs(recorded_export[d] - q) < 0.0001
+                 if not any(abs(recorded_export[d] - q) <= 0.05 * abs(q) + 0.0001
                             for q in band_prices.get(d, ()))}
 
     def _own_export(s, e, day):
@@ -1013,6 +1015,9 @@ def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
         block["step_kwh"] = first["step_kwh"]
         block["available"] = True
         block["reason"] = ""
+    elif block.get("failed"):
+        block["reason"] = ("no tariff could be re-planned within the rules, which should "
+                           "never happen; please report it with the period chosen")
     else:
         block["reason"] = "no tariff had any prices to plan with"
     block["seconds"] = round(time.monotonic() - started, 2)

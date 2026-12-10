@@ -15,7 +15,7 @@ The newest version is at the top.
 - The table says where each battery figure came from, warns when a re-planned tariff sells more than the spare solar (some export tariffs do not pay for energy bought from the grid), and says so when your own re-planned figure comes out dearer than what you paid, which usually means a battery setting is wrong.
 - Your own row is re-planned with Flux Export's half-hourly prices when you are on Flux, because SigenEnergyManager records one export price a day, an average on a banded tariff. A flat export price is used as recorded.
 - In a half-hour left out of the comparison, because some tariff has no price for it, the re-planned battery stands still, so no tariff can gain from a price that is not counted.
-- The first table, the actions, the existing settings and the report file names are unchanged. On my server a year of records for my 35 kWh battery took about eleven seconds more to compare; a battery that charges very fast for its size takes longer.
+- The first table, the actions, the existing settings and the report file names are unchanged. On my server the 223 days of records I have, with my 35 kWh battery, took about eleven seconds more to compare; a full year would take about seventeen. A battery that charges very fast for its size takes longer.
 
 ## 1.13.2 - 2 December 2026
 
