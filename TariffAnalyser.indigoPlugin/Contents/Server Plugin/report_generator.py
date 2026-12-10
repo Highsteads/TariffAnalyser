@@ -196,6 +196,201 @@ def rate_notes(comparison):
     return notes
 
 
+_SOURCE_WORDS = {
+    "setting": "your setting",
+    "records": "estimated from your records",
+    "default": "the plugin's default",
+}
+
+
+def _num(x):
+    """35.0 -> "35", 8.25 -> "8.3": a figure as a person writes it."""
+    return f"{float(x):.1f}".rstrip("0").rstrip(".")
+
+
+def _gbp_signed(pence):
+    return f"£{pence / 100.0:.2f}" if pence >= 0 else f"-£{-pence / 100.0:.2f}"
+
+
+def replan_assumptions(replan):
+    """The battery the re-plan used, as plain sentences."""
+    p   = replan.get("params") or {}
+    src = replan.get("sources") or {}
+
+    def said(name):
+        return _SOURCE_WORDS.get(src.get(name), "the plugin's default")
+
+    out = [
+        f"A battery of {_num(p['capacity_kwh'])} kWh usable ({said('capacity_kwh')}), "
+        f"charging and discharging at up to {_num(p['power_kw'])} kW ({said('power_kw')}).",
+        f"{_num(p['round_trip_pct'])}% of the energy that goes in comes back out "
+        f"({said('round_trip_pct')}).",
+        f"It never goes below {_num(p['reserve_pct'])}% ({said('reserve_pct')}), starts at "
+        f"{_num(p['start_soc_pct'])}% as yours did, and must end the period with at least "
+        f"as much stored, so no tariff gains from emptying it.",
+    ]
+    if p.get("export_allowed", True):
+        out.append("It may sell stored energy to the grid when that pays.")
+    else:
+        out.append("It only supplies the house and never sells stored energy, as set in "
+                   "Configure.")
+    if p.get("export_limit_kw") is not None:
+        if p["export_limit_kw"] <= 0:
+            out.append("Nothing can be exported, as set in Configure, so spare solar is lost "
+                       "unless the battery takes it.")
+        else:
+            out.append(f"Exports are capped at {_num(p['export_limit_kw'])} kW, as set in "
+                       f"Configure; anything over that is lost.")
+    if p.get("wear_p"):
+        out.append(f"Each kWh the battery delivers costs {format_pence(p['wear_p'])} in wear, "
+                   f"which is counted in the re-planned figures.")
+    return out
+
+
+def replan_notes(replan, results):
+    """Plain sentences on where the re-planned figures need care."""
+    notes = []
+    names = {r["tariff_key"]: r["tariff_name"] for r in results}
+    own = names.get("tracker")
+    if own:
+        ekey  = replan.get("own_export_key") or "outgoing_12p"
+        ename = tariff_engine.EXPORT_TARIFFS.get(ekey, {}).get("name", ekey)
+        flat  = replan.get("own_export_flat_days") or []
+        text = (f"{own} is re-planned with the import prices SigenEnergyManager recorded. "
+                f"It records only one export price a day, so for the re-plan your exports "
+                f"are paid at {ename} prices half-hour by half-hour")
+        if flat:
+            days = len(flat)
+            text += (f", except on {days} day{'s' if days != 1 else ''} whose recorded price "
+                     f"matched the day before or after, which is a flat export price and is "
+                     f"used as it is")
+        notes.append(text + ".")
+
+    resold = [(names[r["tariff_key"]], (r.get("replan_kwh") or {}).get("resold_kwh", 0.0))
+              for r in results if r.get("replan_total_p") is not None]
+    resold = [(n, k) for n, k in resold if k >= 1.0]
+    if resold:
+        parts = _join_names(f"{n} (about {k:.0f} kWh)" for n, k in resold)
+        notes.append(f"On {parts}, the re-plan sells more than the solar the house had spare, "
+                     f"so it buys from the grid to sell back. Some export tariffs do not pay "
+                     f"for energy bought from the grid. If yours is one, untick \"Let the "
+                     f"battery sell to the grid\" in Configure.")
+
+    filled = replan.get("export_prices_filled") or {}
+    gaps = [(names.get(k, k), n) for k, n in filled.items() if n and k in names]
+    for name, n in gaps:
+        notes.append(f"{name} had no export price for {n} half-hour{'s' if n != 1 else ''} "
+                     f"in which nothing was exported in reality. The plan used the price "
+                     f"from the half-hour before.")
+    notes.append("The plan is worked out in steps of one hundredth of the battery's size, so "
+                 "it can be a few pence a day away from the very best plan.")
+    return notes
+
+
+def replan_section_html(comparison):
+    """The "battery re-planned for each tariff" part of the report (v1.14),
+    or "" when no re-plan was asked for."""
+    replan = comparison.get("replan")
+    if not replan:
+        return ""
+    head = "<h2>With the battery re-planned for each tariff</h2>"
+    if not replan.get("available"):
+        return (f'{head}\n  <p class="note warn">The battery was not re-planned, because '
+                f'{replan.get("reason") or "it could not be"}.</p>')
+
+    results = [r for r in comparison.get("results", [])
+               if r.get("replan_total_p") is not None]
+    ranked = sorted((r for r in results if r.get("ranking_eligible", True)),
+                    key=lambda r: r["replan_total_p"])
+    examples = sorted((r for r in results if not r.get("ranking_eligible", True)),
+                      key=lambda r: r["replan_total_p"])
+    own = next((r for r in results if r["tariff_key"] == "tracker"), None)
+    base = own["replan_total_p"] if own else None
+
+    def gbp(p):
+        return _gbp_signed(p)
+
+    rows = []
+    for i, r in enumerate(ranked + examples, 1):
+        eligible = r.get("ranking_eligible", True)
+        rank = (f"{i} ★" if i == 1 else str(i)) if eligible else "Example"
+        name = r["tariff_name"] + ("" if eligible else " (illustrative, not ranked)")
+        change = r["replan_change_p"]
+        change_txt = ("no change" if abs(change) < 0.5 else
+                      f"{gbp(-change)} less" if change < 0 else f"{gbp(change)} more")
+        if r["tariff_key"] == "tracker":
+            vs = '<span class="vs current">yours</span>'
+        elif base is None:
+            vs = '<span class="vs">no baseline</span>'
+        else:
+            diff = r["replan_total_p"] - base
+            if abs(diff) < 0.5:
+                vs = '<span class="vs">same</span>'
+            elif diff < 0:
+                vs = f'<span class="vs cheaper">cheaper by {gbp(-diff)}</span>'
+            else:
+                vs = f'<span class="vs dearer">more by {gbp(diff)}</span>'
+        best = " rank-best" if eligible and i == 1 else ""
+        rows.append(f"""
+        <tr class="rank-row{best}">
+          <td class="rank">{rank}</td>
+          <td class="name">{name}</td>
+          <td class="cost total">{gbp(r['replan_total_p'])}</td>
+          <td class="cost">{gbp(r['total_cost_p'])}</td>
+          <td class="cost">{change_txt}</td>
+          <td class="vs-cell">{vs}</td>
+        </tr>""")
+
+    gap_html = ""
+    if own is not None and replan.get("own_gap_p") is not None:
+        gap = replan["own_gap_p"]
+        if gap < 0:
+            gap_html = (f'<p class="note">On your own prices the re-plan comes to '
+                        f'{gbp(own["replan_total_p"])}, {gbp(-gap)} less than the '
+                        f'{gbp(own["total_cost_p"])} you paid. Much of that gap is what knowing '
+                        f'the weather and the house\'s use in advance is worth, so treat a '
+                        f'difference between two tariffs smaller than {gbp(-gap)} with care.</p>')
+        else:
+            gap_html = (f'<p class="note warn">On your own prices the re-plan comes to '
+                        f'{gbp(own["replan_total_p"])}, {gbp(gap)} more than the '
+                        f'{gbp(own["total_cost_p"])} you paid. Your battery did better than '
+                        f'the model, which usually means one of the battery figures below is '
+                        f'wrong for your system. Check them in Configure.</p>')
+
+    assumptions = "\n    ".join(f"<li>{a}</li>" for a in replan_assumptions(replan))
+    notes = "\n    ".join(f"<li>{n}</li>" for n in replan_notes(replan, results))
+    return f"""{head}
+  <p class="note">The table above keeps your battery doing exactly what it did. This one
+  works out the cheapest way the battery could have charged and discharged on each tariff,
+  with the solar you had and the electricity the house used, and prices that. It is a model,
+  not a measurement: the plan knows every half-hour's solar and use in advance, which no
+  real battery controller does, so every figure here is a best case. The same half-hours
+  and standing charges are used as above, so the two tables differ only in what the battery
+  did. The lowest figure is still not a recommendation to switch: check eligibility and
+  which export tariffs each one allows first.</p>
+  {gap_html}
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Tariff</th>
+        <th>Re-planned</th>
+        <th>As recorded</th>
+        <th>Re-planning</th>
+        <th>vs yours re-planned</th>
+      </tr>
+    </thead>
+    <tbody>{''.join(rows)}</tbody>
+  </table>
+  <p class="note">The battery in the model:</p>
+  <ul class="notes">
+    {assumptions}
+  </ul>
+  <ul class="notes">
+    {notes}
+  </ul>"""
+
+
 def generate_report(comparison, date_from, date_to, output_dir, export_tariff_name):
     """Write the tariff comparison as an HTML page (replaces v1.0 CSV output).
 
@@ -359,6 +554,26 @@ def generate_report(comparison, date_from, date_to, output_dir, export_tariff_na
 
     standing_html = "\n    ".join(f"<li>{n}</li>" for n in standing_notes(comparison, actual_label))
     rates_html    = "\n    ".join(f"<li>{n}</li>" for n in rate_notes(comparison))
+    replan_html   = replan_section_html(comparison)
+    replanned     = bool((comparison.get("replan") or {}).get("available"))
+    if replanned:
+        battery_intro = ("This re-prices what the house actually imported and exported, with "
+                         "the battery doing exactly what it did. The next table re-plans the "
+                         "battery for each tariff. Neither lowest figure is a recommendation to "
+                         "switch: eligibility and export compatibility must also be checked "
+                         "before choosing a tariff.")
+        battery_note = ("Battery operation is held unchanged in the first table. The second "
+                        "table re-plans it for each tariff, as a best case.")
+    else:
+        battery_intro = ("This re-prices what the house actually imported and exported. It "
+                         "does not simulate how the battery would charge or discharge on "
+                         "another tariff, so the lowest figure is not a recommendation to "
+                         "switch. Eligibility and export compatibility must also be checked "
+                         "before choosing a tariff.")
+        battery_note = ("Battery operation is held unchanged. A different battery schedule "
+                        "could change the order of the tariffs; this report does not predict "
+                        "that outcome. Tick \"Re-plan the battery for each tariff\" in "
+                        "Configure to see it.")
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -421,10 +636,7 @@ def generate_report(comparison, date_from, date_to, output_dir, export_tariff_na
   </div>
 
   <h2>Costs with the same recorded electricity flows</h2>
-  <p class="note warn">This re-prices what the house actually imported and exported.
-  It does not simulate how the battery would charge or discharge on another tariff,
-  so the lowest figure is not a recommendation to switch. Eligibility and export
-  compatibility must also be checked before choosing a tariff.</p>
+  <p class="note warn">{battery_intro}</p>
   <p class="note">Intervals crossing a price change assume energy flowed evenly.
   Deliberate charging or export at a tariff boundary can make that estimate inaccurate.
   The original records do not contain enough detail to recover the exact split.</p>
@@ -446,11 +658,13 @@ def generate_report(comparison, date_from, date_to, output_dir, export_tariff_na
     <tbody>{''.join(summary_rows)}</tbody>
   </table>
 
+  {replan_html}
+
   {monthly_html}
 
   <h2>Notes</h2>
   <ul class="notes">
-    <li>Battery operation is held unchanged. A different battery schedule could change the order of the tariffs; this report does not predict that outcome.</li>
+    <li>{battery_note}</li>
     <li>Every tariff is priced over the same set of half-hourly slots — those where all selected tariffs had a price — so the ranking is like-for-like.  The Coverage column shows each tariff's own data availability; when it is below 100% the £ totals are for the covered portion of the period.</li>
     <li>{actual_label} uses the prices SigenEnergyManager recorded for each half-hour, and Agile uses Octopus's published prices.  The Ofgem cap and the fixed suppliers use illustrative "typical" unit prices last checked {_uk_date(tariff_engine.REFERENCE_RATES_UPDATED)} — treat them as a guide, not your exact contract.</li>
     {rates_html}

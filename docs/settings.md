@@ -47,6 +47,21 @@ The menu gives each letter with its area:
 
 If you are on an Octopus tariff, the letter is also the last letter of your tariff's code in your Octopus account.
 
+## Battery re-plan
+
+These shape the second table in the Tariff Comparison, which re-plans the battery for each tariff. [How it works](how-it-works.md#re-planning-the-battery) explains the plan. The battery fields show only while the first box is ticked.
+
+| Setting | What it does |
+|---|---|
+| **Re-plan the battery for each tariff** | Ticked, the comparison adds the re-planned table. It is ticked to start with. Untick it to leave the report as it was before version 1.14. |
+| **Usable battery size (kWh)** | How much energy the battery can store and give back. Leave it blank and the plugin works it out from your records: how much energy moved the battery's charge by how much. |
+| **Battery power (kW)** | The most the battery charges or discharges at. Blank reads it from the fastest charging and discharging in your records, leaving out the odd record. |
+| **Lowest charge kept (%)** | The level the battery never goes below. Blank reads it from the bottom of your records, never more than 20%; with no readings it is 10%. |
+| **Round trip (%)** | Of each 100 units that go into the battery, how many come back out. It starts at 90. |
+| **Let the battery sell to the grid** | Ticked, the plan may sell stored energy when that pays. Untick it if your export tariff does not pay for energy the battery bought from the grid; spare solar is still exported either way. |
+| **Export limit (kW)** | The most your system may export, if your network operator set a limit. Anything above it is lost. Blank means no limit, 0 means no export at all. |
+| **Battery wear (p per kWh out)** | A cost charged on each kWh the battery delivers, if you want the plan to allow for wear. It starts at 0. |
+
 ## Nightly collection
 
 Both of these are optional, and only change the nightly collection. The two reports do not use them.

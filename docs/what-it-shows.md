@@ -9,7 +9,7 @@ The plugin makes two reports. Each is a web page, saved in the output folder and
 
 ## The Tariff Comparison
 
-This shows what the same recorded imports and exports would cost at different prices. It does not simulate a different battery schedule or recommend a tariff switch. It covers the period you choose, ending yesterday.
+This shows what the same recorded imports and exports would cost at different prices, and then what each tariff would cost with the battery re-planned for it. Neither is a recommendation to switch. It covers the period you choose, ending yesterday.
 
 ### The top of the page
 
@@ -41,6 +41,21 @@ If your tariff changed during the period, a note above the table says what the r
 
 If any tariff has gaps, a note above the table says what share of the period every tariff was compared over, and the pound figures are for that share. [How it works](how-it-works.md) explains why.
 
+### The re-planned table
+
+Below the ranking, **With the battery re-planned for each tariff** gives each tariff's cost with the battery charging and discharging the cheapest way that tariff allows, over the same half-hours and with the same standing charges. [How it works](how-it-works.md#re-planning-the-battery) explains how the plan is made. It appears only when **Re-plan the battery for each tariff** is ticked in the settings, which it is to start with; if the plugin cannot make a plan, such as when the records do not show a battery, it says why instead.
+
+| Column | What it means |
+|---|---|
+| **Re-planned** | The cost with the battery re-planned for that tariff. |
+| **As recorded** | The cost from the first table, with the battery as it was. |
+| **Re-planning** | How much less (or more) re-planning the battery makes it. |
+| **vs yours re-planned** | How much cheaper or dearer the tariff is than your own tariff re-planned the same way, which is the fair comparison. |
+
+A note above the table compares your own tariff's re-planned cost with what you paid. Because the plan knows the weather and the house's use in advance, it usually comes out a little cheaper, and a gap between two tariffs smaller than that should be read with care. If it comes out dearer, your battery beat the model, which usually means one of the battery settings is wrong.
+
+Below the table the report lists the battery it planned with and where each figure came from: your setting, your records or the plugin's default. It also warns if a tariff's plan sells more than the house had spare, which means buying from the grid to sell back. Some export tariffs do not pay for that; if yours is one, untick **Let the battery sell to the grid**.
+
 ### The monthly breakdown
 
 A second table gives the cost of energy on each non-illustrative tariff month by month, with the cheapest tariff each month highlighted. It leaves out standing charges, so it shows the difference the prices make on their own. A month with no half-hours that every tariff has a price for shows **no data**.
@@ -49,7 +64,7 @@ A second table gives the cost of energy on each non-illustrative tariff month by
 
 The last section sets out the terms of the comparison: every tariff is given the same pattern of use; Agile, Go, Cosy, Flux and Economy 7 use Octopus's published prices, and if any half-hours had to use the plugin's own prices it says which tariff and the date of those prices; the Ofgem cap and fixed deals use typical prices with the date they were last checked; which export price each row used; how a half-hour that spans a price change is split; where each tariff's standing charge came from, including any days SigenEnergyManager had no figure for; and that all costs include VAT at 5%.
 
-Because every tariff is given the same pattern of use, a tariff with a cheap night rate may do better in real life than the report shows, since you would likely charge the battery in the cheap hours. That could change the order of the tariffs. Intervals crossing a price boundary are estimates, especially during deliberate charging or export.
+In the first table every tariff is given the same pattern of use, so a tariff with a cheap night rate may do better in real life than it shows, since you would likely charge the battery in the cheap hours. The re-planned table is there for that. Intervals crossing a price boundary are estimates, especially during deliberate charging or export.
 
 The file is named after the dates and the time it was made, such as `tariff_comparison_2026-08-27_2026-09-25_20260926_081500.html`, so each report is kept.
 

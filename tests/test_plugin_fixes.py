@@ -336,3 +336,55 @@ def test_nightly_collection_reads_the_timeseries_db_setting(env):
     p.pluginPrefs["dbPath"] = "  "
     assert p._build_octopus_config()["timeseries_db"] == os.path.join(
         str(tmp), "Preferences", "Plugins", SIGEN_ID, "energy_timeseries.db")
+
+
+# --- battery re-plan settings (v1.14) ---------------------------------------
+
+def test_battery_settings_default_to_estimates_and_reach_the_engine(env):
+    _stub_, _secrets, tmp = env
+    _mod, p = _plugin(tmp)
+    b = p._battery_settings()
+    assert b["enabled"] is True and b["export_allowed"] is True
+    assert b["capacity_kwh"] == "" and b["round_trip_pct"] == "90" and b["wear_p"] == "0"
+    _mod, p = _plugin(tmp, replanBattery="false", batteryCapacityKwh=" 13.5 ",
+                      batteryMayExport=False)
+    b = p._battery_settings()
+    assert b["enabled"] is False and b["export_allowed"] is False
+    assert b["capacity_kwh"] == "13.5"
+
+
+def test_dialog_checks_the_battery_fields_only_while_re_plan_is_on(env):
+    _stub_, _secrets, tmp = env
+    _mod, p = _plugin(tmp)
+    base = {"solarInstallDate": "", "trackerProduct": ""}
+    bad = dict(base, batteryCapacityKwh="lots", batteryRoundTripPct="120",
+               batteryReservePct="-1", exportLimitKw="abc", batteryWearP="")
+    ok, _v, errors = p.validatePrefsConfigUi(dict(bad, replanBattery=True))
+    assert ok is False
+    assert set(errors.keys()) >= {"batteryCapacityKwh", "batteryRoundTripPct",
+                                  "batteryReservePct", "exportLimitKw", "batteryWearP"}
+    ok, _v = p.validatePrefsConfigUi(dict(bad, replanBattery=False))
+    assert ok is True
+    good = dict(base, replanBattery=True, batteryCapacityKwh="", batteryPowerKw="5",
+                batteryRoundTripPct="90", batteryReservePct="", exportLimitKw="0",
+                batteryWearP="2")
+    assert p.validatePrefsConfigUi(good)[0] is True
+    # A never-saved dialog without the new fields at all is fine too.
+    assert p.validatePrefsConfigUi(dict(base))[0] is True
+
+
+def test_battery_fields_in_the_dialog_match_the_plugin():
+    tree = ET.parse(os.path.join(SERVER_PLUGIN, "PluginConfig.xml"))
+    ids = {f.get("id"): f for f in tree.getroot().iter("Field")}
+    assert ids["replanBattery"].get("defaultValue") == "true"
+    for field in ("batteryCapacityKwh", "batteryPowerKw", "batteryRoundTripPct",
+                  "batteryReservePct", "exportLimitKw", "batteryWearP", "batteryMayExport"):
+        assert field in ids, field
+        assert ids[field].get("visibleBindingId") == "replanBattery"
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_plugin_src", os.path.join(SERVER_PLUGIN, "plugin.py"))
+    src = open(spec.origin, encoding="utf-8").read()
+    for field in ("batteryCapacityKwh", "batteryPowerKw", "batteryRoundTripPct",
+                  "batteryReservePct", "exportLimitKw", "batteryWearP"):
+        assert ids[field].get("defaultValue") is not None
+        assert f'"{field}"' in src

@@ -7,6 +7,15 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.14.0 - 10 December 2026
+
+- The Tariff Comparison has a second table, **With the battery re-planned for each tariff**. For each tariff it works out the cheapest way the battery could have charged and discharged on that tariff's prices, with the solar you had and the electricity the house used, and prices the result over the same half-hours and standing charges as the first table. It is a best case: the plan knows every half-hour's solar and use in advance, which no real controller does.
+- The plan starts where your battery started, never goes below its lowest charge, and ends the period with at least as much stored, so no tariff gains by emptying the battery.
+- New **Battery Re-plan** settings: switch the re-plan on or off (on to start with), the battery's usable size, power and lowest charge (blank to read them from your records), the round trip (90% to start with), whether the battery may sell stored energy to the grid, an export limit, and a wear cost per kWh.
+- The table says where each battery figure came from, warns when a re-planned tariff sells more than the spare solar (some export tariffs do not pay for energy bought from the grid), and says so when your own re-planned figure comes out dearer than what you paid, which usually means a battery setting is wrong.
+- Your own row is re-planned with Flux Export's half-hourly prices when you are on Flux, because SigenEnergyManager records one export price a day, an average on a banded tariff. A flat export price is used as recorded.
+- The first table, the actions, the existing settings and the report file names are unchanged. A year of records takes about ten seconds more to compare.
+
 ## 1.13.2 - 2 December 2026
 
 Octopus has moved its price and account service to a new web address, api.oegb-kraken.energy. The old address had started refusing some requests with the message that it had changed. The plugin now uses the new address for everything it reads from Octopus. Nothing else changes.

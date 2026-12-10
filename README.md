@@ -2,7 +2,7 @@
 
 **See what your own half-hourly electricity use would have cost on ten UK tariffs, from inside Indigo.**
 
-**Version:** 1.13.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
+**Version:** 1.14.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
 
 **[Read the full guide](https://highsteads.github.io/TariffAnalyser/)** — setting up, what the reports show, and what to do when something goes wrong.
 
@@ -12,7 +12,8 @@
 
 This plugin lets [Indigo](https://www.indigodomo.com) price the energy your house really bought, sold and made, half an hour at a time, on each of ten UK tariffs, and shows you the answer as a web page in your browser. It reads the record of your home's energy that my [SigenEnergyManager](https://github.com/Highsteads/SigenEnergyManager) plugin keeps for a Sigenergy solar and battery system.
 
-- **Compares recorded electricity flows** — the prices you actually paid, named after the tariff you were on, against Octopus Go, Agile, Cosy and Flux, Economy 7, the Ofgem price cap, and typical fixed deals from E.ON Next, EDF and Scottish Power — over the last 7 to 365 days, with a month-by-month breakdown. Illustrative prices remain visible but are not ranked. Battery operation is held unchanged, so this is not a recommendation to switch tariffs.
+- **Compares recorded electricity flows** — the prices you actually paid, named after the tariff you were on, against Octopus Go, Agile, Cosy and Flux, Economy 7, the Ofgem price cap, and typical fixed deals from E.ON Next, EDF and Scottish Power — over the last 7 to 365 days, with a month-by-month breakdown. Illustrative prices remain visible but are not ranked. This first table keeps the battery doing exactly what it did.
+- **Re-plans the battery for each tariff.** A second table works out the cheapest way the battery could have charged and discharged on each tariff, with the solar you had and the electricity the house used, so a tariff with a cheap night rate gets a battery that charges in the cheap hours. It is a best case, because the plan knows the weather and the house's use in advance, and neither table is a recommendation to switch. The battery's size, power and lowest charge are read from your records unless you set them. *Status: checked against made-up cases with known answers, and against an exact solver on my own records; not yet compared with a house that really changed tariff.*
 - **Compares them fairly.** Every tariff is priced over the same half-hours, with standing charges for the covered share of each calendar day, including clock changes, so a tariff with gaps in its prices cannot come out cheapest just because some of your use was never counted.
 - **Uses Octopus's real prices** for Agile, Go, Cosy, Flux and Economy 7, fetched for your region from Octopus's public price list, which needs no account.
 - **Prices your exports** at what you were really paid each day for your own tariff, at Flux Export for Flux, and at Octopus Outgoing 12p, Agile Outgoing, Flux Export or an illustrative Smart Export Guarantee rate, whichever you choose, for the rest.
@@ -39,6 +40,8 @@ It needs [SigenEnergyManager](https://github.com/Highsteads/SigenEnergyManager) 
 The [full guide](https://highsteads.github.io/TariffAnalyser/) goes through each step, explains every setting and every figure in the reports, and covers what to do if something does not work.
 
 ## What's new
+
+**v1.14.0** — The Tariff Comparison gains a second table with the battery re-planned for each tariff: the cheapest way it could have charged and discharged on that tariff's prices, with the solar and house use you really had. Your battery's size, power and lowest charge are read from your records unless you set them in the new **Battery Re-plan** settings, where you can also set the round trip, whether the battery may sell to the grid, an export limit and a wear cost. The first table, with the battery as it was, is unchanged. It is a best case, not a forecast.
 
 **v1.13.2** — Octopus has moved its price and account service to a new web address, api.oegb-kraken.energy. The old address had started refusing some requests with the message that it had changed. The plugin now uses the new address for everything it reads from Octopus. Nothing else changes.
 

@@ -10,10 +10,13 @@
 import json
 import os
 import sqlite3
+import time
 from bisect import bisect_right
 from collections import Counter
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
+
+import battery_replan
 
 # The date the "typical" unit rates and standing charges of the tariffs that
 # are not Octopus's (Ofgem cap, E.ON/EDF/Scottish Power) were last checked.
@@ -528,6 +531,7 @@ def run_comparison(
     live_standing=None,
     recorded_export=None,
     live_rates=None,
+    battery=None,
 ):
     """Run tariff comparison over the given date range.
 
@@ -558,6 +562,13 @@ def run_comparison(
         live_rates:          {tariff_key: {register: [(start, end, p), ...]}}
                              from octopus_prices.unit_rates(); a tariff or
                              moment not in it uses the table rates
+        battery:             None = no re-plan (the comparison holds the
+                             battery as recorded). Otherwise the battery
+                             settings for battery_replan.resolve() plus
+                             "enabled"; each ranked tariff then also gets
+                             replan_* figures with the battery re-planned
+                             for its prices (v1.14), and the result a
+                             "replan" block saying how
 
     Returns a dict:
         {
@@ -641,6 +652,7 @@ def run_comparison(
 
     # --- Pass 1: resolve every tariff's per-slot rates and count own coverage ---
     slot_rates = []   # Keep spans beside rates for calendar-day standing.
+    plan_rows  = []   # (house use - solar kWh, {key: (import p, export p)})
     ambiguous_rows = 0
     raw_valid  = {k: 0 for k in import_tariff_keys}
     rate_sources   = {k: Counter() for k in import_tariff_keys}
@@ -664,6 +676,7 @@ def run_comparison(
         day  = slot_start[:10]
 
         rates = {}
+        raw = {}          # the prices themselves, for the battery re-plan
         exp_cache = {}
         for key in import_tariff_keys:
             tariff = IMPORT_TARIFFS[key]
@@ -675,6 +688,7 @@ def run_comparison(
             if ekey not in exp_cache:
                 exp_cache[ekey] = _export_rate(ekey, day, s, e)
             exp_rate, esrc = exp_cache[ekey]
+            raw[key] = (imp_rate, exp_rate)
             # An export price only matters when something was exported; a
             # missing one then leaves the slot unpriced rather than at 0p.
             if not (exp_kwh or 0.0) > 0:
@@ -688,6 +702,7 @@ def run_comparison(
             if (exp_kwh or 0.0) > 0 and esrc:
                 export_sources[key][esrc] += 1
         slot_rates.append((slot_start, imp_kwh, exp_kwh, rates, s, e))
+        plan_rows.append(((home_kwh or 0.0) - (pv_kwh or 0.0), raw))
 
     total_slots = len(rows)
 
@@ -714,12 +729,15 @@ def run_comparison(
     monthly_common = {}   # {month_str: common_slot_count}
     common_spans = []
     common_slots   = 0
+    common_flags   = []   # per record: in the common set or not
     for (slot_start, imp_kwh, exp_kwh, rates, s, e) in slot_rates:
         month_str = slot_start[:7]
         monthly.setdefault(month_str, {k: 0.0 for k in ranked_keys})
         monthly_common.setdefault(month_str, 0)
         if any(rates[k] is None for k in ranked_keys):
+            common_flags.append(False)
             continue
+        common_flags.append(True)
         common_slots += 1
         monthly_common[month_str] += 1
         common_spans.append((s, e))
@@ -816,6 +834,32 @@ def run_comparison(
         result["illustrative"] = illustrative
         result["ranking_eligible"] = not illustrative and not result["insufficient_data"]
 
+    # SigenEnergyManager records one export price a day: the price itself on a
+    # flat export tariff, an average on a banded one. Planned against an
+    # average, the battery would "sell" all day at Flux's peak-weighted
+    # figure. So the re-plan of your own row keeps a recorded price only on a
+    # day whose price matches a neighbouring day's (a flat tariff), and other
+    # days are paid half-hour by half-hour at the export tariff that goes with
+    # the tariff you are on now (Flux Export with Flux), else at the export
+    # setting.
+    own_pair = IMPORT_TARIFFS.get(live_standing_key(current_tariff_name) or "", {}).get(
+        "export_tariff")
+    own_export_key = own_pair or export_tariff_key
+    flat_days = flat_export_days(recorded_export)
+
+    def _own_export(s, e, day):
+        p = recorded_export.get(day)
+        if p is not None and day in flat_days:
+            return p
+        return book.rate(own_export_key, EXPORT_TARIFFS[own_export_key], s, e, "export")[0]
+
+    replan = _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
+                             ranked_keys, standing_by_key, results, _own_export)
+    if replan is not None:
+        replan["own_export_key"] = own_export_key
+        period = {r[0][:10] for r in slot_rates}
+        replan["own_export_flat_days"] = sorted(period & flat_days & set(recorded_export))
+
     return {
         "standing_day_fractions": day_fractions,
         "data_coverage_pct": round(sum(data_fractions.values()) / days * 100, 1),
@@ -847,7 +891,108 @@ def run_comparison(
         "export_sources": {k: dict(v) for k, v in export_sources.items()},
         "export_keys":    export_keys,
         "export_tariff_key": export_tariff_key,
+        # None when no re-plan was asked for; otherwise how the battery was
+        # re-planned for each tariff (see _replan_battery).
+        "replan":         replan,
     }
+
+
+REPLAN_FIELDS = ("replan_import_p", "replan_export_p", "replan_wear_p", "replan_net_p",
+                 "replan_total_p", "replan_change_p", "replan_kwh")
+
+
+def _replan_battery(battery, rows, slot_rates, plan_rows, common_flags,
+                    ranked_keys, standing_by_key, results, own_export=None):
+    """Re-plan the battery for each ranked tariff (v1.14) and add the
+    replan_* figures to its result. Totals cover the same common half-hours
+    as the recorded comparison and carry the same standing charge, so the
+    two columns differ only by what the battery did, and for your own row
+    by the export price: own_export(start, end, "YYYY-MM-DD") gives that
+    row's export price per record (see run_comparison), None keeps the
+    recorded one.
+
+    Returns None when battery is None, else a block for the report:
+        available        bool; reason says why not when False
+        params, sources  the battery as planned, and where each value came
+                         from: "setting", "records" or "default"
+        estimate         what the records said about the battery
+        seconds          how long the planning took
+        export_prices_filled {key: counted half-hours whose export price was
+                         missing (nothing was exported then in reality) and
+                         was taken from the half-hour before}
+        own_gap_p        your own tariff re-planned minus what you paid, or
+                         None when the actual row is not ranked
+    """
+    if battery is None:
+        return None
+    for result in results:
+        for field in REPLAN_FIELDS:
+            result[field] = None
+    if not battery.get("enabled", True):
+        return {"available": False, "reason": "it is switched off in Configure",
+                "params": None, "sources": {}, "estimate": {}}
+
+    started = time.monotonic()
+    spans = [(r[4], r[5]) for r in slot_rates]
+    estimate = battery_replan.estimate_battery(rows, spans)
+    params, sources, reason = battery_replan.resolve(battery, estimate)
+    block = {"available": False, "reason": reason, "params": params, "sources": sources,
+             "estimate": estimate, "export_prices_filled": {}, "own_gap_p": None}
+    if params is None:
+        return block
+    if not ranked_keys:
+        block["reason"] = "no tariff had prices for the same half-hours"
+        return block
+
+    loads = [p[0] for p in plan_rows]
+    hours = [(e - s) / 3600.0 for s, e in spans]
+    cache, plans = {}, {}
+    for key in ranked_keys:
+        raw_imp = [p[1][key][0] for p in plan_rows]
+        if key == "tracker" and own_export is not None:
+            raw_exp = [own_export(s, e, r[0][:10]) for (s, e), r in zip(spans, slot_rates)]
+        else:
+            raw_exp = [p[1][key][1] for p in plan_rows]
+        imp, _n = battery_replan.fill_prices(raw_imp)
+        exp, _n = battery_replan.fill_prices(raw_exp)
+        if imp is None:
+            continue
+        if exp is None:
+            exp = [0.0] * len(loads)
+        block["export_prices_filled"][key] = sum(
+            1 for p, c in zip(raw_exp, common_flags) if c and p is None)
+        signature = (tuple(imp), tuple(exp))
+        if signature not in cache:
+            cache[signature] = battery_replan.plan(loads, hours, imp, exp, params,
+                                                   common_flags)
+        plans[key] = cache[signature]
+
+    for result in results:
+        key = result["tariff_key"]
+        got = plans.get(key)
+        if got is None or result.get("insufficient_data"):
+            continue
+        total = got["net_p"] + standing_by_key[key]
+        result["replan_import_p"] = got["import_p"]
+        result["replan_export_p"] = got["export_p"]
+        result["replan_wear_p"]   = got["wear_p"]
+        result["replan_net_p"]    = got["net_p"]
+        result["replan_total_p"]  = round(total, 2)
+        result["replan_change_p"] = round(total - result["total_cost_p"], 2)
+        result["replan_kwh"] = {k: got[k] for k in got if k.endswith("_kwh")}
+        if key == "tracker":
+            block["own_gap_p"] = result["replan_change_p"]
+
+    if plans:
+        first = next(iter(plans.values()))
+        params["end_soc_pct"]   = first["end_soc_pct"]
+        params["start_soc_pct"] = first["start_soc_pct"]
+        block["available"] = True
+        block["reason"] = ""
+    else:
+        block["reason"] = "no tariff had any prices to plan with"
+    block["seconds"] = round(time.monotonic() - started, 2)
+    return block
 
 
 # Days of records read before a savings period starts, so the battery's
@@ -860,16 +1005,7 @@ _OFGEM_FALLBACK_P      = 24.5   # pence/kWh when a record has no price at all
 def _battery_kwh_per_pct(rows):
     """How many kWh one percent of state of charge holds, estimated from the
     records (net battery energy over change in SoC), or None."""
-    energy = change = 0.0
-    for row in rows:
-        net, s0, s1 = row[8], row[6], row[7]
-        if net is None or s0 is None or s1 is None or s1 == s0:
-            continue
-        energy += abs(net)
-        change += abs(s1 - s0)
-    if change <= 0 or energy <= 0:
-        return None
-    return energy / change
+    return battery_replan.kwh_per_pct(rows)
 
 
 def calculate_savings(db_path, export_rate_p, date_from, date_to, recorded_export=None):
@@ -1171,6 +1307,25 @@ def recorded_standing_path(timeseries_db_path):
     if not timeseries_db_path:
         return ""
     return os.path.join(os.path.dirname(timeseries_db_path), DAILY_HISTORY_NAME)
+
+
+def flat_export_days(recorded_export):
+    """The days whose recorded export price equals the day before's or the
+    day after's, to a hundredth of a penny: a flat export tariff records the
+    same price every day, while a banded or half-hourly one records a
+    different average each day."""
+    flat = set()
+    for ds, p in recorded_export.items():
+        try:
+            d = datetime.strptime(ds, "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        for other in (d - timedelta(days=1), d + timedelta(days=1)):
+            q = recorded_export.get(other.isoformat())
+            if q is not None and abs(q - p) < 0.0001:
+                flat.add(ds)
+                break
+    return flat
 
 
 def load_recorded_export(path):

@@ -4,9 +4,16 @@
 # Description: TariffAnalyser - compares UK energy tariffs against recorded
 #              half-hourly energy data from SigenEnergyManager.
 #              Outputs HTML reports that open in the default browser.
-# Author:      CliveS & Codex
-# Date:        02-12-2026 UK
-# Version:     1.13.2
+# Author:      CliveS & Claude Opus 5.5
+# Date:        10-12-2026 UK
+# Version:     1.14.0
+#
+# v1.14.0 (10-12-2026): the battery re-planned for each tariff.
+# * battery_replan.py plans the cheapest charge and discharge for each
+#   tariff's prices; run_comparison(battery=...) adds a replan block and
+#   replan_* figures; the report and Event Log gain a second table.
+# * New Battery Re-plan settings (replanBattery and six fields), checked in
+#   validatePrefsConfigUi only while the re-plan is on.
 #
 # v1.13 (26-10-2026): Calendar-day standing and clearer comparison limits.
 # * Standing uses covered elapsed time within each 23/24/25-hour UK day.
@@ -266,6 +273,43 @@ SIGEN_DB_NAME   = "energy_timeseries.db"
 DEFAULT_REGION = "F"
 
 
+# Battery re-plan settings (v1.14): field -> (lowest, highest, blank allowed,
+# what to type, default). Blank capacity, power and reserve are estimated from
+# the records; a blank export limit means no limit. The default is
+# PluginConfig.xml's defaultValue, used when a field is missing altogether.
+BATTERY_FIELDS = {
+    "batteryCapacityKwh":  (0.5, 1000.0, True,  "the battery's usable size in kWh, such as 13.5", ""),
+    "batteryPowerKw":      (0.1, 100.0,  True,  "the most the battery charges or discharges in kW, such as 5", ""),
+    "batteryRoundTripPct": (50.0, 100.0, False, "a percentage from 50 to 100, such as 90", "90"),
+    "batteryReservePct":   (0.0, 95.0,   True,  "a percentage from 0 to 95, such as 10", ""),
+    "exportLimitKw":       (0.0, 100.0,  True,  "the export limit in kW, such as 3.68 (0 for none allowed)", ""),
+    "batteryWearP":        (0.0, 100.0,  False, "pence per kWh from 0 to 100, such as 2", "0"),
+}
+
+
+def battery_field_error(raw, lo, hi, blank_ok, words):
+    """The message for a battery setting the re-plan cannot use, or ""."""
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return "" if blank_ok else f"Enter {words}."
+    try:
+        value = float(text)
+    except ValueError:
+        value = None
+    if value is None or value != value or not lo <= value <= hi:
+        tail = ", or leave it blank" if blank_ok else ""
+        return f"Enter {words}{tail}."
+    return ""
+
+
+def _as_bool(value):
+    """A checkbox pref as a bool. A saved checkbox is a real bool; a value
+    written by hand may be the string "false", which bool() calls True."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
 import logging
 
 
@@ -362,6 +406,15 @@ class Plugin(indigo.PluginBase):
         except ValueError:
             errors["trackerProduct"] = ("Enter a Tracker product code such as "
                                         "SILVER-25-04-11, or leave it blank.")
+        # The battery fields are hidden while the re-plan is off, and an error
+        # on a field nobody can see cannot be put right, so check them only
+        # while it is on.
+        if _as_bool(valuesDict.get("replanBattery", True)):
+            for field, (lo, hi, blank_ok, words, default) in BATTERY_FIELDS.items():
+                problem = battery_field_error(valuesDict.get(field, default), lo, hi,
+                                              blank_ok, words)
+                if problem:
+                    errors[field] = problem
         if errors:
             return False, valuesDict, errors
         return True, valuesDict
@@ -486,6 +539,22 @@ class Plugin(indigo.PluginBase):
                 level="WARNING")
             return ""
 
+    def _battery_settings(self):
+        """The battery re-plan settings (v1.14) for tariff_engine.run_comparison.
+        Blank numbers are passed as blank, so the engine estimates them from
+        the records; validatePrefsConfigUi refuses numbers it cannot use."""
+        prefs = self.pluginPrefs
+        return {
+            "enabled":         _as_bool(prefs.get("replanBattery", True)),
+            "capacity_kwh":    str(prefs.get("batteryCapacityKwh", "")).strip(),
+            "power_kw":        str(prefs.get("batteryPowerKw", "")).strip(),
+            "round_trip_pct":  str(prefs.get("batteryRoundTripPct", "90")).strip(),
+            "reserve_pct":     str(prefs.get("batteryReservePct", "")).strip(),
+            "export_allowed":  _as_bool(prefs.get("batteryMayExport", True)),
+            "export_limit_kw": str(prefs.get("exportLimitKw", "")).strip(),
+            "wear_p":          str(prefs.get("batteryWearP", "0")).strip(),
+        }
+
     def _gas_unit_rate(self):
         try:
             return float(self.pluginPrefs.get("gasUnitRateP", "6.09"))
@@ -603,6 +672,7 @@ class Plugin(indigo.PluginBase):
             current_tariff_name = self._current_tariff_name(),
             live_standing      = self._live_standing(date_from, date_to),
             live_rates         = self._live_rates(date_from, date_to),
+            battery            = self._battery_settings(),
         )
         if comparison.get("slots", 0) == 0:
             errors["lookbackDays"] = (
@@ -849,6 +919,7 @@ class Plugin(indigo.PluginBase):
             current_tariff_name = self._current_tariff_name(),
             live_standing      = self._live_standing(date_from, date_to),
             live_rates         = self._live_rates(date_from, date_to),
+            battery            = self._battery_settings(),
         )
 
         if comparison.get("slots", 0) == 0:
@@ -909,7 +980,7 @@ class Plugin(indigo.PluginBase):
         log(f"[Compare] Import: {totals.get('grid_import_kwh', 0):.1f} kWh  "
             f"Export: {totals.get('grid_export_kwh', 0):.1f} kWh  "
             f"PV: {totals.get('pv_kwh', 0):.1f} kWh")
-        log("[Compare] Costs hold battery operation unchanged; this is not a tariff-switch recommendation.")
+        log("[Compare] These costs hold battery operation unchanged; this is not a tariff-switch recommendation.")
         if comparison.get("ambiguous_time_rows"):
             log("[Compare] Clock-change records lack UTC offsets; costs are estimates.", level="WARNING")
         log(f"[Compare] {'Tariff':<35} {'Cost':>8}  {'vs actual':>12}  {'Cover':>6}")
@@ -927,3 +998,27 @@ class Plugin(indigo.PluginBase):
             if r.get("insufficient_data"):
                 log(f"[Compare] {r['tariff_name']:<35} {'(insufficient data)':>22}  "
                     f"{r.get('own_coverage_pct', 0):>5.0f}%")
+        self._log_replan_summary(comparison)
+
+    def _log_replan_summary(self, comparison):
+        """The re-planned costs in the Event Log, cheapest first (v1.14)."""
+        replan = comparison.get("replan")
+        if not replan:
+            return
+        if not replan.get("available"):
+            log(f"[Compare] The battery was not re-planned, because {replan.get('reason')}.")
+            return
+        p = replan["params"]
+        log(f"[Compare] With the battery re-planned for each tariff (a best case: the model "
+            f"knows the solar and use in advance). Battery {p['capacity_kwh']:g} kWh, "
+            f"{p['power_kw']:g} kW, {p['round_trip_pct']:g}% round trip, reserve "
+            f"{p['reserve_pct']:g}%; took {replan.get('seconds', 0):.1f} s.")
+        rows = sorted((r for r in comparison.get("results", [])
+                       if r.get("replan_total_p") is not None),
+                      key=lambda r: (not r.get("ranking_eligible", True), r["replan_total_p"]))
+        for r in rows:
+            marker = " <<" if r["tariff_key"] == "tracker" else ""
+            if r.get("illustrative"):
+                marker += " (illustrative, not ranked)"
+            log(f"[Compare] {r['tariff_name']:<35} GBP{r['replan_total_p'] / 100.0:>7.2f}  "
+                f"as recorded GBP{r['total_cost_p'] / 100.0:>7.2f}{marker}")

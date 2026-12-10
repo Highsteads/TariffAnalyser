@@ -77,6 +77,58 @@
         </List>
     </Field>
 
+    <Field id="replanLabel" type="label">
+        <Label>--- Battery Re-plan ---</Label>
+    </Field>
+
+    <Field id="replanBattery" type="checkbox" defaultValue="true">
+        <Label>Re-plan the battery for each tariff</Label>
+    </Field>
+
+    <Field id="replanHelp" type="label" fontSize="mini" alignWithControl="true">
+        <Label>The comparison report gains a second table, with the battery charging and discharging the cheapest way each tariff allows. Leave a size, power or reserve blank to have it estimated from your records.</Label>
+    </Field>
+
+    <Field id="batteryCapacityKwh" type="textfield" defaultValue=""
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Usable battery size (kWh)</Label>
+        <Description>Blank: estimated</Description>
+    </Field>
+
+    <Field id="batteryPowerKw" type="textfield" defaultValue=""
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Battery power (kW)</Label>
+        <Description>Blank: estimated</Description>
+    </Field>
+
+    <Field id="batteryReservePct" type="textfield" defaultValue=""
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Lowest charge kept (%)</Label>
+        <Description>Blank: estimated</Description>
+    </Field>
+
+    <Field id="batteryRoundTripPct" type="textfield" defaultValue="90"
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Round trip (%)</Label>
+        <Description>Energy back out per 100 in</Description>
+    </Field>
+
+    <Field id="batteryMayExport" type="checkbox" defaultValue="true"
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Let the battery sell to the grid</Label>
+    </Field>
+
+    <Field id="exportLimitKw" type="textfield" defaultValue=""
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Export limit (kW)</Label>
+        <Description>Blank: no limit</Description>
+    </Field>
+
+    <Field id="batteryWearP" type="textfield" defaultValue="0"
+           visibleBindingId="replanBattery" visibleBindingValue="true">
+        <Label>Battery wear (p per kWh out)</Label>
+    </Field>
+
     <Field id="collectionLabel" type="label">
         <Label>--- Nightly Collection ---</Label>
     </Field>

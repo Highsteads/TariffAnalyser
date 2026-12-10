@@ -19,7 +19,26 @@ SigenEnergyManager also keeps a line for each day, with the standing charge you 
 
 ## What this comparison can tell you
 
-Battery operation stays exactly as recorded. The report does not simulate a new charging schedule for another tariff, so its lowest figure is not a recommendation to switch. Illustrative supplier prices are kept as examples, outside the ranking.
+The first table keeps battery operation exactly as recorded. The second table re-plans the battery for each tariff, as the next section explains. Neither lowest figure is a recommendation to switch. Illustrative supplier prices are kept as examples, outside the ranking.
+
+## Re-planning the battery
+
+A battery run for one tariff is the wrong battery for another: on Go it would fill up in the cheap hours after midnight, on a flat tariff it has no reason to. So for each tariff the plugin works out the cheapest way the battery could have run over the period, and prices that.
+
+It keeps what does not depend on the tariff: each half-hour's solar and the house's use, as recorded. What it chooses is how much the battery charges or discharges in each half-hour. It splits the battery's usable size into a hundred steps and works backwards from the end of the period, finding for every half-hour and every level of charge the cheapest cost from there to the end. Then it follows the cheapest choices forward from where your battery really started. Besides whole steps, it tries the moves a best plan is mostly made of, such as full power or soaking up exactly the spare solar. On my own records the result came within about 3p a day of the exact optimum, checked with a solver that finds the true cheapest plan.
+
+The rules it keeps to:
+
+- the battery never charges or discharges faster than its power, and never goes below its lowest charge;
+- a share of the energy is lost on the way in and the same share on the way out, so the two together make the round trip;
+- it ends the period with at least as much stored as it started with, so no tariff gains by emptying it;
+- if the battery may not sell to the grid, it only supplies the house, though spare solar is still exported;
+- export above the export limit is lost;
+- a wear cost, if set, is charged on each kWh the battery delivers.
+
+The size, power and lowest charge come from your settings, or if those are blank from your records: the size from how much energy moved the battery's charge by how much, the power from the fastest charging and discharging seen (leaving out the odd record), and the lowest charge from the bottom of the readings, never more than 20%. The report says which.
+
+The plan knows every half-hour's solar and use in advance, which no real controller does, so each figure is the best the battery could have done. Comparing your own tariff's re-planned figure with what you paid shows roughly what that knowledge is worth, and the report says so. A gap between two tariffs smaller than that should be read with care.
 
 The report separately shows how much of the requested calendar period has readings. Price coverage refers only to those readings. Timestamps without a UTC offset in the repeated autumn hour cannot distinguish its two occurrences; the report warns when such records are present.
 
