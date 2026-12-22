@@ -4,10 +4,11 @@
 # Description: TariffAnalyser - compares UK energy tariffs against recorded
 #              half-hourly energy data from SigenEnergyManager.
 #              Outputs HTML reports that open in the default browser.
-# Author:      CliveS & Claude Opus 5.5
-# Date:        10-12-2026 UK
-# Version:     1.14.1
+# Author:      CliveS & Claude Opus 5.6
+# Date:        22-12-2026 UK
+# Version:     1.14.2
 #
+# v1.14.2 (22-12-2026): the unused Sigenergy file import and its libraries are out.
 # v1.14.1 (10-12-2026): the sell-back note says Octopus need not pay for it.
 # v1.14.0 (10-12-2026): the battery re-planned for each tariff.
 # * battery_replan.py plans the cheapest charge and discharge for each

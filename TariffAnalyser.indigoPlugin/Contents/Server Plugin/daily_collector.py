@@ -6,9 +6,9 @@
 #              one row per calendar day into the daily_summary table.
 #              Runs rolling 7-day refresh to handle Octopus data delays
 #              (gas up to 2 days late, export up to 4 days late).
-# Author:      CliveS & Claude Opus 5.5
-# Date:        05-10-2026
-# Version:     1.1
+# Author:      CliveS & Claude Opus 5.6
+# Date:        22-12-2026
+# Version:     1.2
 
 import base64
 import json
@@ -100,7 +100,8 @@ _CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS daily_summary (
     date                        TEXT PRIMARY KEY,   -- YYYY-MM-DD (UK local date)
 
-    -- Sigenergy energy flows (from halfhourly table or File 2 import)
+    -- Sigenergy energy flows (from the halfhourly table; days before that record
+    -- began may hold figures v1.1 imported from a Sigenergy export file)
     pv_kwh                      REAL    DEFAULT 0.0,
     home_kwh                    REAL    DEFAULT 0.0,
     grid_import_kwh             REAL    DEFAULT 0.0,
@@ -142,7 +143,8 @@ CREATE TABLE IF NOT EXISTS daily_summary (
     gas_total_gbp               REAL,
 
     -- Metadata
-    sigen_source                TEXT,   -- 'halfhourly' | 'file_import' | 'none'
+    sigen_source                TEXT,   -- 'halfhourly' | 'none'; 'file_import' only in rows
+                                        -- first marked before v1.14.2, not all from a file
     octopus_elec_complete       INTEGER DEFAULT 0,  -- 1 when Octopus elec data received
     octopus_gas_complete        INTEGER DEFAULT 0,  -- 1 when Octopus gas data received
     last_updated                TEXT                -- ISO timestamp
@@ -247,10 +249,11 @@ def update_daily_summary(db_path, date_from, date_to, config, log_fn=None):
     while cur <= date_to:
         ds = cur.isoformat()
 
-        # Sigenergy data — prefer halfhourly aggregation; fall back to existing row
+        # Sigenergy data — prefer halfhourly aggregation; else keep the figures the
+        # row already holds, and its word on where they came from
         sg          = sigen_daily.get(ds, {})
         existing    = existing_rows.get(ds, {})
-        sigen_src   = "halfhourly" if sg else ("file_import" if existing else "none")
+        sigen_src   = "halfhourly" if sg else (existing.get("sigen_source") or "none")
 
         pv_kwh    = sg.get("pv_kwh")    or existing.get("pv_kwh")    or 0.0
         home_kwh  = sg.get("home_kwh")  or existing.get("home_kwh")  or 0.0
@@ -393,184 +396,6 @@ def update_daily_summary(db_path, date_from, date_to, config, log_fn=None):
 
     _log(f"Written {rows_written} daily_summary rows")
     return rows_written
-
-
-def get_daily_summary_rows(db_path, date_from, date_to):
-    """Return list of daily_summary rows as dicts, ordered by date."""
-    try:
-        con  = sqlite3.connect(db_path)
-        con.row_factory = sqlite3.Row
-        rows = con.execute(
-            "SELECT * FROM daily_summary WHERE date >= ? AND date <= ? ORDER BY date",
-            (date_from.isoformat(), date_to.isoformat())
-        ).fetchall()
-        con.close()
-        return [dict(r) for r in rows]
-    except Exception:
-        return []
-
-
-# ---------------------------------------------------------------------------
-# Sigenergy File 2 (daily XLSX) import
-# ---------------------------------------------------------------------------
-
-def import_sigenergy_file2(db_path, xlsx_path=None, log_fn=None):
-    """Read daily energy data from Sigenergy export XLSX and upsert into daily_summary.
-
-    File 2 columns (daily kWh):
-      Date | Solar Production Energy | Load Consumed Energy |
-      Battery Charge Energy | Battery Discharge Energy |
-      Grid Imported Energy | Grid Exported Energy | Revenue(GBP)
-
-    Returns number of rows imported.
-    """
-    def _log(msg, level="INFO"):
-        if log_fn:
-            log_fn(msg, level=level)
-
-    # No default file: the old default was one house's own export path.
-    if not xlsx_path:
-        _log("No Sigenergy daily export file given - nothing imported", level="WARNING")
-        return 0
-
-    _log(f"Importing Sigenergy File 2: {xlsx_path}")
-
-    rows = None
-    try:
-        import openpyxl
-        wb   = openpyxl.load_workbook(xlsx_path, data_only=True)
-        ws   = wb.active
-        rows = list(ws.iter_rows(values_only=True))
-        wb.close()
-    except ImportError:
-        _log("openpyxl not installed — trying xlrd", level="WARNING")
-    except Exception as exc:
-        if "zip" in str(exc).lower() or "not a zip" in str(exc).lower():
-            _log("File is XLS format — trying xlrd", level="WARNING")
-        else:
-            _log(f"Cannot open {xlsx_path}: {exc}", level="ERROR")
-            return 0
-
-    if rows is None:
-        try:
-            import xlrd
-            wb   = xlrd.open_workbook(xlsx_path)
-            ws   = wb.sheet_by_index(0)
-            rows = [ws.row_values(r) for r in range(ws.nrows)]
-        except ImportError:
-            _log("xlrd not installed — cannot read XLS file. Restart plugin to install, or re-export from Sigenergy app as XLSX.", level="ERROR")
-            return 0
-        except Exception as exc:
-            _log(f"Cannot open {xlsx_path} with xlrd: {exc}", level="ERROR")
-            return 0
-
-    if not rows:
-        _log("File is empty", level="WARNING")
-        return 0
-
-    header = [str(c).strip() if c else "" for c in rows[0]]
-    _log(f"Columns found: {header}")
-
-    def _col(keyword):
-        for i, h in enumerate(header):
-            if keyword.lower() in h.lower():
-                return i
-        return None
-
-    col_date    = _col("Date")
-    col_pv      = _col("Solar Production Energy")
-    col_load    = _col("Load Consumed Energy")
-    col_bat_chg = _col("Battery Charge Energy")
-    col_bat_dis = _col("Battery Discharge Energy")
-    col_imp     = _col("Grid Imported Energy")
-    col_exp     = _col("Grid Exported Energy")
-
-    if any(c is None for c in [col_date, col_pv, col_load, col_imp, col_exp]):
-        _log("Could not map expected columns — check file format", level="ERROR")
-        return 0
-
-    init_daily_summary_db(db_path)
-    imported = 0
-
-    for row in rows[1:]:
-        if not row or col_date >= len(row):
-            continue
-        raw_date = row[col_date]
-        if raw_date is None or str(raw_date).strip().lower() in ("date", "total", ""):
-            continue
-
-        try:
-            if isinstance(raw_date, str):
-                d = date.fromisoformat(raw_date.strip())
-            elif hasattr(raw_date, "date"):
-                d = raw_date.date()
-            else:
-                continue
-        except (ValueError, TypeError):
-            continue
-
-        def _num(col):
-            if col is None or col >= len(row):
-                return None
-            v = row[col]
-            if v is None:
-                return None
-            try:
-                f = float(str(v).replace(",", "").strip())
-                return f if f >= 0 else None
-            except (ValueError, TypeError):
-                return None
-
-        pv      = _num(col_pv)
-        home    = _num(col_load)
-        imp     = _num(col_imp)
-        exp     = _num(col_exp)
-        bat_chg = _num(col_bat_chg)
-        bat_dis = _num(col_bat_dis)
-
-        if not any(v is not None and v > 0 for v in [pv, home, imp, exp]):
-            continue
-
-        row_dict = {
-            "date":                     d.isoformat(),
-            "pv_kwh":                   round(pv      or 0.0, 3),
-            "home_kwh":                 round(home    or 0.0, 3),
-            "grid_import_kwh":          round(imp     or 0.0, 3),
-            "grid_export_kwh":          round(exp     or 0.0, 3),
-            "battery_charge_kwh":       round(bat_chg or 0.0, 3),
-            "battery_discharge_kwh":    round(bat_dis or 0.0, 3),
-            "sigen_source":             "file_import",
-            "elec_standing_charge_gbp": round(ELEC_STANDING_P_DAY / 100, 4),
-            "gas_standing_charge_gbp":  round(GAS_STANDING_P_DAY  / 100, 4),
-            "last_updated":             datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-        }
-        _upsert_sigen_row(db_path, row_dict)
-        imported += 1
-
-    _log(f"Imported {imported} days from Sigenergy File 2")
-    return imported
-
-
-def _upsert_sigen_row(db_path, row):
-    """Upsert Sigenergy columns only — preserves Octopus fields already in the DB."""
-    cols         = ", ".join(row.keys())
-    placeholders = ", ".join(["?"] * len(row))
-    sigen_cols   = [
-        "pv_kwh", "home_kwh", "grid_import_kwh", "grid_export_kwh",
-        "battery_charge_kwh", "battery_discharge_kwh", "sigen_source",
-        "elec_standing_charge_gbp", "gas_standing_charge_gbp", "last_updated",
-    ]
-    update_clause = ", ".join(
-        f"{c} = excluded.{c}" for c in sigen_cols if c in row
-    )
-    sql = (
-        f"INSERT INTO daily_summary ({cols}) VALUES ({placeholders}) "
-        f"ON CONFLICT(date) DO UPDATE SET {update_clause}"
-    )
-    con = sqlite3.connect(db_path)
-    con.execute(sql, list(row.values()))
-    con.commit()
-    con.close()
 
 
 # ---------------------------------------------------------------------------

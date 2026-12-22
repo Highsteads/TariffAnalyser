@@ -2,7 +2,7 @@
 
 **See what your own half-hourly electricity use would have cost on ten UK tariffs, from inside Indigo.**
 
-**Version:** 1.14.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
+**Version:** 1.14.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2022.1 or later and SigenEnergyManager 4.6 or later
 
 **[Read the full guide](https://highsteads.github.io/TariffAnalyser/)** — setting up, what the reports show, and what to do when something goes wrong.
 
@@ -41,6 +41,8 @@ The [full guide](https://highsteads.github.io/TariffAnalyser/) goes through each
 
 ## What's new
 
+**v1.14.2** — Nothing changes in how the plugin works. It no longer downloads three code libraries when you first install it. They were only there to read an export file from the Sigenergy app. The menu item for that went in version 1.2, and now the code behind it has gone too. Any days you brought in that way are still in your records.
+
 **v1.14.1** — Where a re-planned tariff sells energy bought from the grid, the note now says that Octopus encourages this but is not obliged by its export terms to pay for it. No figure changes.
 
 **v1.14.0** — The Tariff Comparison gains a second table with the battery re-planned for each tariff: the cheapest way it could have charged and discharged on that tariff's prices, with the solar and house use you really had. Your battery's size, power and lowest charge are read from your records unless you set them in the new **Battery Re-plan** settings, where you can also set the round trip, whether the battery may sell to the grid, an export limit and a wear cost. The first table, with the battery as it was, is unchanged. It is a best case, not a forecast.
@@ -56,8 +58,6 @@ The [full guide](https://highsteads.github.io/TariffAnalyser/) goes through each
 **v1.11** — The standing charges are the real ones. The row for the prices you paid uses the standing charge SigenEnergyManager recorded for each day, and Octopus Go, Agile, Cosy and Flux use the figure Octopus publishes for your region, where before they all shared one made-up 53.35p a day. Go Faster is gone from the comparison, because Octopus no longer sells it, and the nightly collection uses the same figures and your **Timeseries DB path** setting.
 
 **v1.10** — The region menu gives the right areas for K to P, a scheduled comparison fetches the Agile prices it needs first, and the reports name the tariff you were really on instead of always calling it Tracker. The Energy Summary shows your export tariff at its real price, the nightly collection no longer assumes my house's install date and Tracker tariff, and `IndigoSecrets.py` still counts when one of its Octopus lines is missing.
-
-**v1.9.5** — The plugin no longer fails to start when Indigo's server is slow to answer, such as when several plugins restart at once. It now keeps trying until the server answers and logs one warning in the meantime.
 
 Every version is listed in the [version history](https://highsteads.github.io/TariffAnalyser/changelog.html).
 

@@ -6,9 +6,9 @@
 #              m3->kWh conversion, UTC->local conversion across the BST/GMT
 #              boundary, and the Agile re-fetch period builder. No network or
 #              Indigo runtime — these helpers are pure functions.
-# Author:      CliveS & Claude Opus 4.8
-# Date:        18-07-2026
-# Version:     1.0
+# Author:      CliveS & Claude Opus 5.6
+# Date:        22-12-2026
+# Version:     1.1
 #
 # Run:  python3 -m pytest test_collector.py -q
 
@@ -198,6 +198,73 @@ class TestInstallDateSetting(unittest.TestCase):
     def test_install_date_after_the_day_zeroes_its_savings(self):
         self.assertEqual(self._savings(date(2026, 3, 13)), 0.0)
 
+
+
+class TestKeptSigenergyFigures(unittest.TestCase):
+    """v1.14.2: a day the half-hourly record does not cover keeps the figures its
+    row already holds, and what the row says of where they came from. Version 1.1
+    brought such days in from a Sigenergy export file, and nothing can bring them
+    in again."""
+
+    DAY    = "2026-04-01"
+    RECORD = {"pv_kwh": 8.0, "home_kwh": 10.0, "imp_kwh": 2.5, "exp_kwh": 0.5,
+              "bat_chg": 3.0, "bat_dis": 2.0, "tracker_avg_p": 20.0}
+
+    def _collect(self, nights, before=None):
+        """The day's row after each night. A night is what the half-hourly record gives
+        for the day, or None when it has nothing."""
+        import shutil
+        import sqlite3
+        import tempfile
+        stubs = {
+            "_fetch_tracker_rates":       lambda *a, **k: {},
+            "_fetch_octopus_consumption": lambda *a, **k: {},
+            "_fetch_octopus_gas":         lambda *a, **k: {},
+        }
+        saved = {k: getattr(dc, k) for k in [*stubs, "_aggregate_halfhourly"]}
+        for k, v in stubs.items():
+            setattr(dc, k, v)
+        tmp, rows = tempfile.mkdtemp(), []
+        try:
+            db = os.path.join(tmp, "summary.db")
+            dc.init_daily_summary_db(db)
+            if before:
+                dc._upsert_row(db, {"date": self.DAY, **before})
+            for night in nights:
+                dc._aggregate_halfhourly = lambda *a, **k: {self.DAY: night} if night else {}
+                day = date.fromisoformat(self.DAY)
+                dc.update_daily_summary(db, day, day, {"region": "F"})
+                con = sqlite3.connect(db)
+                con.row_factory = sqlite3.Row
+                rows += [dict(r) for r in con.execute("SELECT * FROM daily_summary")]
+                con.close()
+            self.assertEqual(len(rows), len(nights))
+            return rows
+        finally:
+            for k, v in saved.items():
+                setattr(dc, k, v)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_a_day_an_old_version_imported_is_kept(self):
+        imported = {"pv_kwh": 21.5, "home_kwh": 14.25, "grid_import_kwh": 3.75,
+                    "grid_export_kwh": 9.5, "battery_charge_kwh": 6.25,
+                    "battery_discharge_kwh": 5.5, "sigen_source": "file_import"}
+        for row in self._collect([None, None], before=imported):
+            self.assertEqual({k: row[k] for k in imported}, imported)
+
+    def test_the_half_hourly_record_replaces_an_imported_day(self):
+        row, = self._collect([self.RECORD], before={"pv_kwh": 21.5, "sigen_source": "file_import"})
+        self.assertEqual((row["pv_kwh"], row["sigen_source"]), (8.0, "halfhourly"))
+
+    def test_a_day_with_no_record_is_never_called_imported(self):
+        self.assertEqual([r["sigen_source"] for r in self._collect([None, None, None])], ["none"] * 3)
+
+    def test_a_day_keeps_its_source_when_the_record_goes_missing(self):
+        first, second = self._collect([self.RECORD, None])
+        for row in (first, second):
+            self.assertEqual((row["pv_kwh"], row["home_kwh"], row["grid_import_kwh"], row["grid_export_kwh"],
+                              row["battery_charge_kwh"], row["battery_discharge_kwh"], row["sigen_source"]),
+                             (8.0, 10.0, 2.5, 0.5, 3.0, 2.0, "halfhourly"))
 
 
 # ---------------------------------------------------------------------------

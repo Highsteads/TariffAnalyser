@@ -261,15 +261,6 @@ def _import_rate_for_slot(slot_start, tariff, agile_import_rates):
     return None
 
 
-def _export_rate_for_slot(slot_start, tariff, agile_export_rates):
-    """Return the export rate in p/kWh for this slot."""
-    if tariff["type"] == "fixed":
-        return tariff["rate_p"]
-    if tariff["type"] == "agile":
-        return agile_export_rates.get(slot_start)
-    return None
-
-
 # ---------------------------------------------------------------------------
 # Pricing by overlap (v1.12, TA-01)
 # ---------------------------------------------------------------------------

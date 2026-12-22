@@ -7,6 +7,14 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 1.14.2 - 22 December 2026
+
+Nothing changes in how the plugin works.
+
+- It no longer downloads three code libraries (openpyxl, xlrd and et_xmlfile) when you first install it. They were only there to read a daily export file from the Sigenergy app, and the menu item for that went in version 1.2. The code that used them has gone as well.
+- Any days you brought in from such a file are still in the energy database, and the nightly collection goes on keeping them.
+- A day with no half-hourly record could end up marked in the database as brought in from a file when it was not. That no longer happens. Days already marked that way keep the mark, which makes no difference to their figures.
+
 ## 1.14.1 - 10 December 2026
 
 - Where a re-planned tariff sells energy bought from the grid, the note now says that Octopus encourages this but its export terms say it is not obliged to pay for it, so those figures rely on being paid. No figure changes.
